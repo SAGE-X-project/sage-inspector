@@ -30,11 +30,17 @@ const (
 	ResultRefused = "refused"
 )
 
-// Names of the checks that no option of this package can make.
 const (
 	checkRegistry = "registry"
 	checkReplay   = "replay"
 )
+
+// outOfReach names the checks that no option of this package can make. Those on
+// a request are left out when its response is inspected: the signature of the
+// response stands without them.
+func outOfReach() []string {
+	return []string{checkRegistry, checkReplay, "request-timing", "request-signature", "request-" + checkRegistry, "request-" + checkReplay}
+}
 
 // Outcome holds the checks of an inspection and what follows from them.
 type Outcome struct {
@@ -67,7 +73,7 @@ func (o *Outcome) finish() {
 			continue
 		}
 		o.NotChecked = append(o.NotChecked, c.Name)
-		if c.Name != checkRegistry && c.Name != checkReplay {
+		if !slices.Contains(outOfReach(), c.Name) {
 			o.Result = ResultIncomplete
 		}
 	}

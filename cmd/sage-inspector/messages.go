@@ -15,9 +15,10 @@ const keyUsage = "public key of the signer in hex: 32 bytes Ed25519, 33 or 65 by
 
 func runMessage(c *command, response bool) (int, error) {
 	file := c.String("f", "", "raw HTTP message file")
-	var reqFile *string
+	var reqFile, reqLabel *string
 	if response {
-		reqFile = c.String("request", "", "raw HTTP request the response answers")
+		reqFile = c.String("request", "", "raw HTTP request the response answers; it must pass the checks that need no key")
+		reqLabel = c.String("request-label", "", "signature label of the request (default: the only one)")
 	}
 	keySpec := c.String("key", "", keyUsage)
 	label := c.String("label", "", "signature label (default: the only one)")
@@ -37,6 +38,7 @@ func runMessage(c *command, response bool) (int, error) {
 	opts := inspect.MessageOptions{PublicKey: key, Label: *label, IgnoreAge: *ignoreAge}
 	var report *inspect.MessageReport
 	if response {
+		opts.RequestLabel = *reqLabel
 		report, err = inspectResponse(raw, *reqFile, opts)
 	} else {
 		report, err = inspectRequest(raw, opts)
@@ -85,7 +87,11 @@ func messageLines(r *inspect.MessageReport) []string {
 			out = append(out, "  | "+l)
 		}
 	}
-	return append(out, resultLines(r.Outcome)...)
+	out = append(out, resultLines(r.Outcome)...)
+	if r.Kind == "response" && r.Result != inspect.ResultRefused {
+		out = append(out, "the request was NOT verified: its form and its body were checked, but not its signature, its age or a reuse; the request command checks the signature with the key of its signer")
+	}
+	return out
 }
 
 func runCard(c *command) (int, error) {

@@ -56,7 +56,7 @@ func capture(t *testing.T, created time.Time) (request, response, key string) {
 func write(t *testing.T, name string, data []byte) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil { // #nosec G703 -- a test directory
 		t.Fatal(err)
 	}
 	return path
@@ -72,7 +72,18 @@ func wire(start string, h http.Header, body []byte) []byte {
 	return append(b.Bytes(), body...)
 }
 
+// forged changes the body of the request in the file path.
+func forged(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path) // #nosec G304 -- a file of this test
+	if err != nil {
+		t.Fatal(err)
+	}
+	return write(t, "forged.http", append(bytes.TrimSuffix(data, []byte("{}")), "[]"...))
+}
+
 const (
+	textAsked    = "the request was NOT verified"
 	textVerified = "result: verified with the given key; the registry was not asked"
 	textRefused  = "result: REFUSED"
 	textLeft     = "result: NOT VERIFIED"
@@ -95,7 +106,10 @@ func TestMessageCommands(t *testing.T) {
 		{"old request", []string{"request", "-f", old, "-key", key}, exitFailed, []string{textRefused, "fail  timing"}},
 		{"old request without its age", []string{"request", "-f", old, "-key", key, "-ignore-age"}, exitIncomplete, []string{textLeft, "pass  signature"}},
 		{"request with a label", []string{"request", "-f", request, "-key", key, "-label", "sig2"}, exitFailed, []string{textRefused}},
-		{"response", []string{"response", "-f", response, "-request", request, "-key", key}, exitOK, []string{textVerified}},
+		{"response", []string{"response", "-f", response, "-request", request, "-key", key}, exitOK, []string{textVerified, textAsked, "request-signature, request-registry, request-replay"}},
+		{"response with a label", []string{"response", "-f", response, "-request", request, "-key", key, "-request-label", "sig1"}, exitOK, []string{textVerified, textAsked}},
+		{"response with another label", []string{"response", "-f", response, "-request", request, "-key", key, "-request-label", "sig2"}, exitFailed, []string{textRefused, "fail  request-signature-input"}},
+		{"response to a forged request", []string{"response", "-f", response, "-request", forged(t, request), "-key", key}, exitFailed, []string{textRefused, "fail  request-content-digest", "pass  signature "}},
 		{"response to another request", []string{"response", "-f", response, "-request", old, "-key", key}, exitFailed, []string{textRefused}},
 		{"response without a request", []string{"response", "-f", response, "-key", key}, exitUsage, nil},
 		{"request with a request", []string{"request", "-f", request, "-request", request}, exitUsage, nil},
@@ -112,6 +126,9 @@ func TestMessageCommands(t *testing.T) {
 				if !strings.Contains(out, want) {
 					t.Errorf("no %q in\n%s", want, out)
 				}
+			}
+			if tc.args[0] == "request" && strings.Contains(out, textAsked) {
+				t.Errorf("a request says something about another one:\n%s", out)
 			}
 			if code != exitOK && strings.Contains(out, "result: verified") {
 				t.Errorf("exit %d and verified:\n%s", code, out)

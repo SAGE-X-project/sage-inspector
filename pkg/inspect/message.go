@@ -37,6 +37,8 @@ type MessageOptions struct {
 	PublicKey crypto.PublicKey
 	// Request is the request a response is bound to (responses only).
 	Request *http.Request
+	// RequestLabel is the Label of that request.
+	RequestLabel string
 	// Label selects the signature. Without it a message with more than one
 	// signature is refused, and its first signature is explained.
 	Label string
@@ -58,12 +60,14 @@ func InspectRequest(req *http.Request, o MessageOptions) *MessageReport {
 		r.finish()
 		return r
 	}
+	r.target(req, m)
 	r.inspect(m, o)
 	return r
 }
 
 // InspectResponse explains a signed response and checks it as the answer to
-// its request, which is taken as given.
+// its request. The request must pass the steps that need no key. Nobody checks
+// its signature: the response only proves which request it answers.
 func InspectResponse(resp *http.Response, o MessageOptions) *MessageReport {
 	r := &MessageReport{Kind: "response"}
 	m, err := responseMessage(resp, o.Request)
@@ -72,18 +76,41 @@ func InspectResponse(resp *http.Response, o MessageOptions) *MessageReport {
 		r.finish()
 		return r
 	}
-	r.add("request", CheckInfo, "the request is taken as given; the request command checks it")
+	asked := o.Request
+	if asked == nil {
+		asked = resp.Request
+	}
+	r.target(asked, *m.Request)
+	r.addRequest(*m.Request, o)
 	r.inspect(m, o)
 	return r
 }
 
+// target reports the target URI of a request.
+func (r *MessageReport) target(req *http.Request, m oracle.Message) {
+	r.Target = m.Target
+	note := ""
+	if schemeAssumed(req) {
+		note = " (a captured message does not hold the scheme; https is assumed)"
+	}
+	r.add("target", CheckInfo, m.Target+note)
+}
+
+// addRequest makes the checks on the request of a response that need no key,
+// at the time of its own signature.
+func (r *MessageReport) addRequest(m oracle.Message, o MessageOptions) {
+	asked := &MessageReport{}
+	asked.inspect(m, MessageOptions{Label: o.RequestLabel, Now: o.Now, IgnoreAge: true})
+	for _, c := range asked.Checks {
+		if c.Name == "signature" && c.Status == CheckSkip {
+			c.Detail = "the request itself was not verified; the response proves only which request it answers"
+		}
+		r.add("request-"+c.Name, c.Status, c.Detail)
+	}
+}
+
 func (r *MessageReport) inspect(m oracle.Message, o MessageOptions) {
 	defer r.finish()
-	r.Target = m.Target
-	if m.Request != nil {
-		r.Target = m.Request.Target
-	}
-	r.add("target", CheckInfo, r.Target+" (a captured message does not hold the scheme; https is assumed)")
 	key, now, err := o.keyAndTime()
 	if err != nil {
 		r.step("key", "", err)
@@ -156,7 +183,7 @@ func (r *MessageReport) ownSteps(m oracle.Message, s *oracle.Signature, key *sig
 			refused = step.Place
 		}
 		if step.Place == oracle.MessageTime && ignoreAge && step.Err == nil {
-			r.add(step.Name, CheckSkip, age+"; the age was not checked, as asked")
+			r.add(step.Name, CheckSkip, age+"; the age was not checked")
 			continue
 		}
 		r.step(step.Name, details[step.Place], step.Err)

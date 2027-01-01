@@ -201,7 +201,11 @@ func TestRefusedVectors(t *testing.T) {
 		if v.Output["code"] == "replay" { // listed as not checked
 			want = ResultVerified
 		}
-		if r.Result != want || r.Verified != (want == ResultVerified) || status(r.Outcome, "agreement") != CheckPass || len(r.NotChecked) != 2 {
+		left := 2
+		if o.Request != nil { // the same two and what was not checked about the request
+			left = 6
+		}
+		if r.Result != want || r.Verified != (want == ResultVerified) || status(r.Outcome, "agreement") != CheckPass || len(r.NotChecked) != left {
 			t.Errorf("%s: %+v", v.Name, r.Outcome)
 		}
 	}

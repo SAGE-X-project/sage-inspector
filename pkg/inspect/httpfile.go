@@ -101,6 +101,12 @@ func requestMessage(req *http.Request) (oracle.Message, error) {
 	return oracle.Message{Method: req.Method, Target: target, Header: header, Body: body}, nil
 }
 
+// schemeAssumed reports whether the request line of a captured request holds no
+// scheme, so that the one in req.URL is that of ReadRequest.
+func schemeAssumed(req *http.Request) bool {
+	return strings.HasPrefix(req.RequestURI, "/") || req.RequestURI == "*"
+}
+
 // drain reads the whole body, leaves a fresh reader in its place and
 // returns the bytes so several checks can consume the same body.
 func drain(body *io.ReadCloser) ([]byte, error) {

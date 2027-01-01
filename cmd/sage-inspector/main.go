@@ -1,7 +1,7 @@
 // sage-inspector checks the Go core and single messages against SAGE
 // 0.9.0-draft.1.1.
 //
-//	sage-inspector vectors -dir ../sage-spec/v1/vectors [-json]
+//	sage-inspector vectors  [-dir ../sage-spec/v1/vectors] [-json]
 //	sage-inspector request  -f request.http  [-key <hex public key>] [-ignore-age] [-json]
 //	sage-inspector response -f response.http -request request.http [-key <hex>] [-ignore-age] [-json]
 //	sage-inspector card     -f agent-card.json [-key <hex>] [-json]
@@ -121,16 +121,22 @@ func runVersion(c *command) (int, error) {
 }
 
 func runVectors(c *command) (int, error) {
-	dir := c.String("dir", "vectors/"+inspect.SpecVersion, "directory with the vector files, v1/vectors of sage-spec")
+	dir := c.String("dir", "", "directory with the vector files, v1/vectors of sage-spec (default: the copy in this program)")
 	asJSON := c.Bool("json", false, "print the report as JSON")
 	if err := c.parse(); err != nil {
 		return exitUsage, err
 	}
-	r, err := inspect.RunVectors(*dir)
+	check, files := inspect.RunBuiltInVectors, "the copy in this program"
+	c.Visit(func(f *flag.Flag) {
+		if f.Name == "dir" { // also when it is empty, which is an error
+			check, files = func() (*inspect.VectorReport, error) { return inspect.RunVectors(*dir) }, *dir
+		}
+	})
+	r, err := check()
 	if err != nil {
 		return exitUsage, err
 	}
-	if err := c.report(*asJSON, r, vectorLines(r)); err != nil {
+	if err := c.report(*asJSON, r, vectorLines(r, files)); err != nil {
 		return exitUsage, err
 	}
 	switch {
@@ -142,7 +148,7 @@ func runVectors(c *command) (int, error) {
 	return exitIncomplete, nil
 }
 
-func vectorLines(r *inspect.VectorReport) []string {
+func vectorLines(r *inspect.VectorReport, files string) []string {
 	var out []string
 	seen := 0
 	for _, v := range r.Results {
@@ -161,7 +167,7 @@ func vectorLines(r *inspect.VectorReport) []string {
 		}
 		out = append(out, strings.TrimRight(line, " "))
 	}
-	out = append(out, countLine(r.Count)+" (spec "+r.SpecVersion+")")
+	out = append(out, countLine(r.Count)+" (spec "+r.SpecVersion+", "+files+")")
 	for _, mode := range []string{inspect.ModeDeterministic, inspect.ModeVerify, inspect.ModeReject} {
 		out = append(out, fmt.Sprintf("  %-13s  %s", mode, countLine(r.Modes[mode])))
 	}

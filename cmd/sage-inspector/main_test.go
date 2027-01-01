@@ -25,7 +25,7 @@ func TestVectorsCommand(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, out, errs)
 	}
 	for _, want := range []string{
-		"212 passed, 0 failed, 0 not run (spec 0.9.0-draft.1.1)", "reject         170 passed",
+		"212 passed, 0 failed, 0 not run (spec 0.9.0-draft.1.1, " + published + ")", "reject         170 passed",
 		"refuse 46 inputs at the named step", "116 agree, 0 differ, 96 vectors have none",
 		"parameters: the signature parameters are checked (03 §5 step 2)",
 	} {
@@ -40,6 +40,19 @@ func TestVectorsCommand(t *testing.T) {
 	}
 	if !strings.Contains(out, `"not_run": 0`) {
 		t.Error("the JSON report does not count the vectors that were not run")
+	}
+}
+
+// TestVectorsWithoutDir: the command runs its own copy in any directory, and only
+// when -dir is not there.
+func TestVectorsWithoutDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	code, out, errs := call("vectors")
+	if code != 0 || !strings.Contains(out, "212 passed, 0 failed, 0 not run (spec 0.9.0-draft.1.1, the copy in this program)") {
+		t.Errorf("exit %d: %s%s", code, out[max(0, len(out)-300):], errs)
+	}
+	if code, _, errs := call("vectors", "-dir", ""); code != exitUsage || errs == "" {
+		t.Errorf("an empty -dir: exit %d, %q", code, errs)
 	}
 }
 

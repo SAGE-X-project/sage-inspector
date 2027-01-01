@@ -10,9 +10,11 @@ package inspect
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 
 	"github.com/sage-x-project/sage-inspector/internal/oracle"
+	published "github.com/sage-x-project/sage-inspector/vectors"
 )
 
 // Statuses of a vector.
@@ -63,7 +65,7 @@ func (c Count) add(status string) Count {
 
 // VectorReport summarises a run over a directory of vectors.
 type VectorReport struct {
-	Dir         string         `json:"dir"`
+	Dir         string         `json:"dir"` // "" for the copy in the program
 	SpecVersion string         `json:"spec_version"`
 	Results     []VectorResult `json:"results"`
 	Count
@@ -83,13 +85,32 @@ func RunVectors(dir string) (*VectorReport, error) {
 	} else if !info.IsDir() {
 		return nil, fmt.Errorf("%s is not a directory", dir)
 	}
+	report, err := runVectors(os.DirFS(dir))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	report.Dir = dir
+	return report, nil
+}
+
+// RunBuiltInVectors does the same with the copy of the published files that is
+// part of the program.
+func RunBuiltInVectors() (*VectorReport, error) {
+	files, err := published.Files()
+	if err != nil {
+		return nil, err
+	}
+	return runVectors(files)
+}
+
+func runVectors(files fs.FS) (*VectorReport, error) {
 	lib, err := newSubject()
 	if err != nil {
 		return nil, err
 	}
-	report := &VectorReport{Dir: dir, SpecVersion: SpecVersion, Modes: map[string]Count{}, Oracle: map[string]int{}}
+	report := &VectorReport{SpecVersion: SpecVersion, Modes: map[string]Count{}, Oracle: map[string]int{}}
 	for _, suite := range VectorSuites() {
-		list, err := readVectors(dir, suite)
+		list, err := readVectors(files, suite)
 		if err != nil && !isMissing(err) {
 			return nil, err
 		}
@@ -100,11 +121,11 @@ func RunVectors(dir string) (*VectorReport, error) {
 		}
 		for _, c := range lib.cases[suite] {
 			if !done[c.Name] {
-				report.add(VectorResult{Suite: suite, Name: c.Name, Mode: string(c.Mode), Status: VectorNotRun, Error: "the directory holds no such vector"})
+				report.add(VectorResult{Suite: suite, Name: c.Name, Mode: string(c.Mode), Status: VectorNotRun, Error: "the files hold no such vector"})
 			}
 		}
 	}
-	others, err := otherFiles(dir)
+	others, err := otherFiles(files)
 	if err != nil {
 		return nil, err
 	}
@@ -129,20 +150,32 @@ func (r *VectorReport) add(res VectorResult) {
 // checks.
 func (s *subject) check(suite string, v vector) VectorResult {
 	res := VectorResult{Suite: suite, Name: v.Name, Mode: v.Mode, Status: VectorPass}
+	with := func(status string, err error) VectorResult {
+		res.Status, res.Error = status, err.Error()
+		return res
+	}
 	c, ok := s.find(suite, v.Name)
 	if !ok {
-		res.Status, res.Error = VectorNotRun, "the library has no case for this vector"
-		return res
+		return with(VectorNotRun, errors.New("the library has no case for this vector"))
+	}
+	if string(c.Mode) != v.Mode {
+		return with(VectorFail, fmt.Errorf("the library checks this vector in the mode %q", c.Mode))
+	}
+	f, err := formOf(suite, v)
+	if err != nil {
+		return with(VectorNotRun, err)
 	}
 	if v.Mode == ModeReject {
 		res.Place = v.place()
 		if known, _ := codeFits(res.Place, ""); !known {
-			res.Status, res.Error = VectorNotRun, fmt.Sprintf("the vector names no step that the inspector knows: %q", res.Place)
-			return res
+			return with(VectorNotRun, fmt.Errorf("the vector names no step that the inspector knows: %q", res.Place))
 		}
 	}
 	errs := []error{s.run(c, v, &res)}
-	own := ownResult(suite, v)
+	if f.also != nil {
+		errs = append(errs, f.also(v))
+	}
+	own := noPanic("the inspector's own check", func() error { return s.own(suite, v) })
 	switch {
 	case own == nil:
 		res.Oracle = OracleAgrees
@@ -153,9 +186,20 @@ func (s *subject) check(suite string, v vector) VectorResult {
 		errs = append(errs, fmt.Errorf("the inspector's own check differs: %w", own))
 	}
 	if err := errors.Join(errs...); err != nil {
-		res.Status, res.Error = VectorFail, err.Error()
+		return with(VectorFail, err)
 	}
 	return res
+}
+
+// noPanic calls f, and returns a panic as an error, so that the other vectors
+// are still checked.
+func noPanic(who string, f func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("%s panicked: %v", who, p)
+		}
+	}()
+	return f()
 }
 
 // ownResult compares a vector with what the inspector states itself.

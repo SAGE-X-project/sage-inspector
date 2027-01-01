@@ -50,7 +50,7 @@ func TestInspectCard(t *testing.T) {
 // refused, by the inspector and by the library. The others are refused by the
 // record only, so without one they are good for the key that made the proof.
 func TestRefusedCards(t *testing.T) {
-	list, err := readVectors(publishedDir, "did")
+	list, err := readVectors(publishedFiles(), "did")
 	if err != nil {
 		t.Fatal(err)
 	}

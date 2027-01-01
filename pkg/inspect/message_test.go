@@ -20,7 +20,7 @@ import (
 
 func publishedVector(t testing.TB, suite, name string) vector {
 	t.Helper()
-	list, err := readVectors(publishedDir, suite)
+	list, err := readVectors(publishedFiles(), suite)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func vectorRequest(t testing.TB, in object) *http.Request {
 // TestRefusedVectors: no message of the reject vectors looks verified, and the
 // inspector and the library refuse each at the same step.
 func TestRefusedVectors(t *testing.T) {
-	list, err := readVectors(publishedDir, "rfc9421")
+	list, err := readVectors(publishedFiles(), "rfc9421")
 	if err != nil {
 		t.Fatal(err)
 	}

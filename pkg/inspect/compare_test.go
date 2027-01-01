@@ -59,7 +59,7 @@ func change(r *rand.Rand, text string) string {
 func TestCompareMessages(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2)) // #nosec G404 -- the same inputs in every run
 	var seeds []oracle.Received
-	list, err := readVectors(publishedDir, "rfc9421")
+	list, err := readVectors(publishedFiles(), "rfc9421")
 	if err != nil {
 		t.Fatal(err)
 	}

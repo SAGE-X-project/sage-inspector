@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,9 +14,13 @@ import (
 	"github.com/sage-x-project/sage/core"
 	"github.com/sage-x-project/sage/core/obs"
 	"github.com/sage-x-project/sage/core/vectors"
+
+	published "github.com/sage-x-project/sage-inspector/vectors"
 )
 
 const publishedDir = "../../vectors/0.9.0-draft.1.1"
+
+func publishedFiles() fs.FS { return os.DirFS(publishedDir) }
 
 func runPublished(t *testing.T, dir string) *VectorReport {
 	t.Helper()
@@ -155,7 +160,7 @@ func TestChangedVectors(t *testing.T) {
 			in["signature"] = good["signature"]
 		}},
 		{"new vector", "hpke", "new", VectorNotRun, "no case", func(f object, _ func(string) object) {
-			f["vectors"] = append(f["vectors"].([]any), object{"name": "new", "mode": "verify", "input": object{"a": "b"}, "output": object{"a": "b"}})
+			f["vectors"] = append(f["vectors"].([]any), object{"name": "new", "description": "", "mode": "verify", "input": object{"a": "b"}, "output": object{"a": "b"}})
 		}},
 		{"vector left out", "hpke", "", VectorNotRun, "no such vector", func(f object, _ func(string) object) {
 			f["vectors"] = f["vectors"].([]any)[1:]
@@ -189,6 +194,11 @@ func TestUnreadableFiles(t *testing.T) {
 		"mode":        func(f object) { first(f)["mode"] = "skip" },
 		"reject":      func(f object) { first(f)["mode"] = "reject" },
 		"other input": func(f object) { first(f)["input"] = []any{} },
+		"MODE":        func(f object) { first(f)["MODE"] = first(f)["mode"]; delete(first(f), "mode") },
+		"Suite":       func(f object) { f["Suite"] = f["suite"]; delete(f, "suite") },
+		"VECTORS too": func(f object) { f["VECTORS"] = f["vectors"] },
+		"no text":     func(f object) { delete(first(f), "description") },
+		"note":        func(f object) { first(f)["note"] = "x" },
 	} {
 		if _, err := edited(t, "crypto", func(f object, _ func(string) object) { change(f) }); err == nil || !strings.Contains(err.Error(), "crypto.json") {
 			t.Errorf("%s: %v", name, err)
@@ -225,8 +235,42 @@ func TestMissingFiles(t *testing.T) {
 	if rep := runPublished(t, dir); rep.NotRun != 213 {
 		t.Errorf("a file of no suite: %+v", rep.Count)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "zzz.JSON"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rep := runPublished(t, dir); rep.NotRun != 214 || rep.Results[213].Suite != "zzz.JSON" {
+		t.Errorf("two files of no suite: %+v", rep.Count)
+	}
 	if (&VectorReport{}).OK() {
 		t.Error("a run without a vector is good")
+	}
+}
+
+// TestBuiltInVectors: the program holds the published files.
+func TestBuiltInVectors(t *testing.T) {
+	rep, err := RunBuiltInVectors()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK() || rep.Passed != 212 || rep.Dir != "" {
+		t.Errorf("%+v", rep.Count)
+	}
+	for _, s := range VectorSuites() {
+		data, err := os.ReadFile(filepath.Join(publishedDir, s+".json")) // #nosec G304 -- fixed names
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := published.Files()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if own, err := fs.ReadFile(files, s+".json"); err != nil || !bytes.Equal(own, data) {
+			t.Errorf("%s: another file, %v", s, err)
+		}
+	}
+	// No name is not a wish for the built-in files: an unset variable gives one.
+	if _, err := RunVectors(""); err == nil {
+		t.Error("an empty name is a directory")
 	}
 }
 
@@ -248,7 +292,7 @@ func TestCasesReadTheInput(t *testing.T) {
 	}
 	swapped := 0
 	for _, suite := range VectorSuites() {
-		list, err := readVectors(publishedDir, suite)
+		list, err := readVectors(publishedFiles(), suite)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -279,7 +323,7 @@ func TestRepairedInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	noPrior := func(in object) { delete(in, "prior") }
+	noPrior := func(in object) { in["prior"] = []any{} }
 	for name, repair := range map[string]func(object){
 		"did/parse-reject-percent":      func(in object) { in["did"] = "did:sage:ethereum:0x11" },
 		"session/empty-label":           func(in object) { in["label"] = "x" },
@@ -290,7 +334,7 @@ func TestRepairedInputs(t *testing.T) {
 		"rfc9421/replay-other-fragment": noPrior,
 	} {
 		suite, vectorName, _ := strings.Cut(name, "/")
-		list, err := readVectors(publishedDir, suite)
+		list, err := readVectors(publishedFiles(), suite)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -305,11 +349,11 @@ func TestRepairedInputs(t *testing.T) {
 // TestSubjectFaults: a library that misbehaves fails the vector.
 func TestSubjectFaults(t *testing.T) {
 	refusal := core.Reject(obs.ReasonReplay, obs.Known("x"))
-	v := vector{Name: "x", Mode: ModeReject, Input: object{"a": "b"}, Output: object{"reject": true, "code": "replay"},
+	v := vector{Name: "x", Mode: ModeReject, Input: object{"aad": "", "receiver": "", "record": "", "seed": ""}, Output: object{"reject": true, "code": "replay"},
 		Description: "rejected when the replay window is checked (05 §4)."}
 	run := func(c vectors.Case) VectorResult {
 		c.Name = v.Name
-		return (&subject{cases: map[string][]vectors.Case{"session": {c}}}).check("session", v)
+		return (&subject{cases: map[string][]vectors.Case{"session": {c}}, own: ownResult}).check("session", v)
 	}
 	reject := func(f func() error) vectors.Case {
 		return vectors.Case{Mode: vectors.ModeReject, Reject: func(object) error { return f() }}
@@ -334,7 +378,7 @@ func TestSubjectFaults(t *testing.T) {
 		Description: "rejected when the DID is parsed (06 §1)."}
 	c := reject(func() error { return core.Reject(obs.ReasonIdentifier, obs.Known("x")) })
 	c.Name = good.Name
-	r := (&subject{cases: map[string][]vectors.Case{"did": {c}}}).check("did", good)
+	r := (&subject{cases: map[string][]vectors.Case{"did": {c}}, own: ownResult}).check("did", good)
 	if r.Status != VectorFail || r.Oracle != OracleDiffers || !strings.Contains(r.Error, "it accepts the input") {
 		t.Errorf("accepted by the inspector only: %+v", r)
 	}

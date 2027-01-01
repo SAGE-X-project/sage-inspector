@@ -6,8 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -50,22 +49,22 @@ type vector struct {
 
 // readVectors reads <suite>.json. It refuses a file that another reader could
 // read in another way, and one of another version of the specification.
-func readVectors(dir, suite string) ([]vector, error) {
-	path := filepath.Join(dir, suite+".json")
-	info, err := os.Stat(path)
+func readVectors(files fs.FS, suite string) ([]vector, error) {
+	name := suite + ".json"
+	info, err := fs.Stat(files, name)
 	if err != nil {
 		return nil, err
 	}
 	if info.Size() > maxVectorFileBytes {
-		return nil, fmt.Errorf("%s has more than %d bytes", path, maxVectorFileBytes)
+		return nil, fmt.Errorf("%s has more than %d bytes", name, maxVectorFileBytes)
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- directory chosen by the operator
+	data, err := fs.ReadFile(files, name)
 	if err != nil {
 		return nil, err
 	}
 	f, err := decodeVectors(data, suite)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	return f.Vectors, nil
 }
@@ -74,9 +73,11 @@ func decodeVectors(data []byte, suite string) (*vectorFile, error) {
 	if err := oracle.CheckText(data); err != nil {
 		return nil, err
 	}
+	if err := checkFileMembers(data); err != nil {
+		return nil, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	dec.DisallowUnknownFields()
 	var f vectorFile
 	if err := dec.Decode(&f); err != nil {
 		return nil, err
@@ -98,6 +99,25 @@ func decodeVectors(data []byte, suite string) (*vectorFile, error) {
 		}
 	}
 	return &f, nil
+}
+
+// checkFileMembers checks the names of the members exactly. Package json would
+// read MODE as mode, and say nothing about a missing one.
+func checkFileMembers(data []byte) error {
+	var file map[string]any
+	if err := json.Unmarshal(data, &file); err != nil {
+		return err
+	}
+	if !sameNames(file, "description generator spec_version suite vectors") {
+		return fmt.Errorf("the members of the file (%s) are not those of a vector file", names(file))
+	}
+	list, _ := file["vectors"].([]any)
+	for i, e := range list {
+		if v, _ := e.(map[string]any); !sameNames(v, "description input mode name output") {
+			return fmt.Errorf("the members of vector %d (%s) are not those of a vector", i+1, names(v))
+		}
+	}
+	return nil
 }
 
 func (v vector) check() error {
@@ -126,16 +146,16 @@ func (v vector) place() string {
 	return ""
 }
 
-// otherFiles returns the JSON files of dir that hold no suite of SpecVersion.
-func otherFiles(dir string) ([]string, error) {
-	list, err := os.ReadDir(dir)
+// otherFiles returns the JSON files that hold no suite of SpecVersion.
+func otherFiles(files fs.FS) ([]string, error) {
+	list, err := fs.ReadDir(files, ".")
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, e := range list {
-		name, isJSON := strings.CutSuffix(e.Name(), ".json")
-		if isJSON && !slices.Contains(VectorSuites(), name) {
+		name := strings.TrimSuffix(e.Name(), ".json")
+		if strings.EqualFold(path.Ext(e.Name()), ".json") && !slices.Contains(VectorSuites(), name) {
 			out = append(out, name)
 		}
 	}

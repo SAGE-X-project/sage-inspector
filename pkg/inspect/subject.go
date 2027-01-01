@@ -17,6 +17,7 @@ import (
 // never from the library.
 type subject struct {
 	cases map[string][]vectors.Case
+	own   func(suite string, v vector) error // the inspector's own check
 }
 
 func newSubject() (*subject, error) {
@@ -24,7 +25,7 @@ func newSubject() (*subject, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &subject{cases: map[string][]vectors.Case{}}
+	s := &subject{cases: map[string][]vectors.Case{}, own: ownResult}
 	for _, suite := range runner.Suites() {
 		s.cases[suite.Name] = suite.Cases
 	}
@@ -42,24 +43,18 @@ func (s *subject) find(suite, name string) (vectors.Case, bool) {
 
 // run gives the input of v to the library and compares the result with the
 // output of v. A panic of the library is a failure of the vector.
-func (s *subject) run(c vectors.Case, v vector, res *VectorResult) (err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("the library panicked: %v", p)
+func (s *subject) run(c vectors.Case, v vector, res *VectorResult) error {
+	return noPanic("the library", func() error {
+		switch v.Mode {
+		case ModeDeterministic:
+			return reproduce(c, v)
+		case ModeVerify:
+			return verifyOutput(c, v)
+		case ModeReject:
+			return refuse(c, v, res)
 		}
-	}()
-	if string(c.Mode) != v.Mode {
-		return fmt.Errorf("the library checks this vector in the mode %q", c.Mode)
-	}
-	switch v.Mode {
-	case ModeDeterministic:
-		return reproduce(c, v)
-	case ModeVerify:
-		return verifyOutput(c, v)
-	case ModeReject:
-		return refuse(c, v, res)
-	}
-	return fmt.Errorf("unknown mode %q", v.Mode)
+		return fmt.Errorf("unknown mode %q", v.Mode)
+	})
 }
 
 func reproduce(c vectors.Case, v vector) error {

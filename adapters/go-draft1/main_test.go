@@ -113,19 +113,27 @@ func TestSuites(t *testing.T) {
 	}
 }
 
+// TestContentDigest runs the ten digest cases. The version of sage/core in
+// go.mod decides one of them, digest-unpadded, in another way than the suite;
+// the pin follows the next version.
 func TestContentDigest(t *testing.T) {
-	want := []string{"digest-valid", "digest-wrong", "digest-other-algorithm", "digest-additional-member", "digest-duplicate-field", "digest-body-16777216", "digest-body-16777217"}
 	n := 0
 	for _, c := range readSuite(t, "http-signatures") {
-		if !slices.Contains(want, c.ID) {
+		if c.Operation != "sage.content-digest" {
 			continue
 		}
 		n++
-		if r, err := call(t, c.ID, c.Operation, c.Input); err != nil || r.Verdict != c.Expected.Verdict || !maps.Equal(r.Output, c.Expected.Output) {
-			t.Errorf("%s: %+v, %v", c.ID, r, err)
+		r, err := call(t, c.ID, c.Operation, c.Input)
+		if err != nil {
+			t.Errorf("%s: %v", c.ID, err)
+			continue
+		}
+		same := r.Verdict == c.Expected.Verdict && maps.Equal(r.Output, c.Expected.Output)
+		if same == (c.ID == "digest-unpadded") {
+			t.Errorf("%s: %+v, the suite says %+v", c.ID, r, c.Expected)
 		}
 	}
-	if n != len(want) {
+	if n != 10 {
 		t.Errorf("%d cases", n)
 	}
 	response := "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Digest: " + httpsig.ContentDigest([]byte("{}")) + "\r\n\r\n"

@@ -33,6 +33,9 @@ DID, 레지스트리 기록, 세션, HPKE, `sage.http.verify`, `rfc9421.archived
 시험 묶음의 입력이 0.10.0의 이름과 기록을 쓰기 때문이다.
 묶음은 0.10.0의 기대값을 담고 있어서 두 버전의 규칙이 다른 사례는 FAIL로 나온다.
 어떤 사례가 왜 다른지는 `adapters/go-draft1/main_test.go`의 `otherRules`에 적었다.
+`sage.content-digest`의 사례 10개 중에서는 `digest-unpadded` 하나가 다르다. 두 버전의 규칙이 다른 사례가 아니라
+`go.mod`에 고정한 `sage/core` 버전의 결과가 기대값과 다른 사례라서 `otherRules`에 넣지 않았다.
+이 결과는 같은 파일의 `TestContentDigest`가 확인한다. 고정한 버전은 `sage/core`의 다음 버전으로 올린다.
 0.9.0-draft.1.1 자체의 벡터는 `sage-inspector vectors`로 확인한다.
 
 `adapters/go`와 모듈을 나눈 이유는 다음과 같다. `adapters/go`는 CI 작업마다 고정한 commit의

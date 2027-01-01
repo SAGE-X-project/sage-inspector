@@ -2,8 +2,11 @@ package inspect
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math/big"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -35,7 +38,7 @@ func rounds(t *testing.T) int {
 // change makes one to three small edits of text: a part left out, doubled or
 // replaced by something that matters to one of the parsers.
 func change(r *rand.Rand, text string) string {
-	parts := []string{`"`, `;`, `,`, ` `, `(`, `)`, `=`, `:`, `#`, `0`, `1`, `-`, `A`, `a`, "\t", `\`, `.`, `?1`, `;req`, `;sf`, `;x=1`, `"@method"`, `"@status"`, `"@query"`,
+	parts := []string{`"`, `;`, `,`, ` `, `(`, `)`, `=`, `:`, `#`, `0`, `1`, `-`, `A`, `a`, "\t", `\`, `.`, `?1`, `;req`, `;sf`, `;x=1`, "\n", `#key-33`, `"@method"`, `"@status"`, `"@query"`,
 		`"@scheme"`, `"host"`, `"Date"`, `expires=1`, `;created=1`, `sig1=()`, `=:AA==:`, `é`, "\x00", `/`, `%20`, `{`, `}`, `[`, `null`, `\u0041`, `\ud800`, `1e3`}
 	for range 1 + r.IntN(3) {
 		i := r.IntN(len(text) + 1)
@@ -85,6 +88,12 @@ func TestCompareMessages(t *testing.T) {
 		if r.IntN(8) == 0 {
 			m.Target = change(r, m.Target)
 		}
+		if r.IntN(50) == 0 { // a message without a body, whose digest has no value
+			m.Body, m.Header["Content-Digest"] = nil, []string{""}
+		}
+		if m.Request != nil && r.IntN(8) == 0 {
+			m.Status = []int{0, 99, 100, 599, 600}[r.IntN(5)]
+		}
 		if compareMessage(t, m, s) {
 			refusals++
 		}
@@ -120,15 +129,23 @@ func compareMessage(t *testing.T, m oracle.Message, s oracle.Received) (refused 
 	return own != nil
 }
 
-// TestCompareCards does the same for agent cards.
+// TestCompareCards does the same for agent cards. Most of the changed cards are
+// signed again, because the signature hides every other difference.
 func TestCompareCards(t *testing.T) {
 	r := rand.New(rand.NewPCG(3, 4)) // #nosec G404 -- the same inputs in every run
-	card := publishedVector(t, "did", "a2a-card-proof-ed25519").Output["card_json"].(string)
-	refusals := 0
+	v := publishedVector(t, "did", "a2a-card-proof-ed25519")
+	card, label := v.Output["card_json"].(string), v.Input["seed_label"].(string)
+	signed, accepted := 0, 0
 	for range rounds(t) {
 		data := []byte(change(r, card))
 		if r.IntN(2) == 0 {
 			data = changeMember(t, r, card)
+		}
+		again := false
+		if r.IntN(4) > 0 {
+			if data, again = signAgain(t, data, label); again {
+				signed++
+			}
 		}
 		c, own := oracle.ReadCard(data)
 		if own == nil {
@@ -141,15 +158,57 @@ func TestCompareCards(t *testing.T) {
 		if lib := libraryCard(data, time.Unix(0, 0)); (own == nil) != (lib.Err == nil) {
 			t.Errorf("inspector: %v\nlibrary: %v\n%s", own, explain(lib.Err), data)
 		}
-		if own != nil {
-			refusals++
+		if own == nil && again {
+			accepted++
 		}
 	}
-	// A card that is changed and accepted has another unsigned proof.created, or
-	// other white space.
-	if refusals == 0 || refusals == rounds(t) {
-		t.Errorf("%d changed cards are refused", refusals)
+	// Names, dates and numbers of keys may change in a card that is signed again.
+	if signed < rounds(t)/4 || accepted < signed/20 || accepted == signed {
+		t.Errorf("%d cards were signed again, and %d of them accepted", signed, accepted)
 	}
+}
+
+// signAgain signs a card with the key of a label. ok is false when the text is
+// no signed JSON with a proof.
+func signAgain(t *testing.T, data []byte, label string) (signed []byte, ok bool) {
+	t.Helper()
+	v, err := oracle.ParseSigned(data, false)
+	if err != nil {
+		return data, false
+	}
+	card, _ := v.(*oracle.Object)
+	if card == nil {
+		return data, false
+	}
+	proof, _ := card.Values["proof"].(*oracle.Object)
+	if proof == nil {
+		return data, false
+	}
+	old, _ := proof.Values["proofValue"].(string)
+	text, err := oracle.Canonical(card.Without("proof"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := sha256.Sum256([]byte(label))
+	value := base58Text(ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), []byte(text)))
+	if old == "" {
+		return data, false
+	}
+	return bytes.Replace(data, []byte(old), []byte(value), 1), true
+}
+
+// base58Text encodes the bytes of a signature.
+func base58Text(b []byte) string {
+	const digits = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+	n, m, out := new(big.Int).SetBytes(b), new(big.Int), ""
+	for n.Sign() > 0 {
+		n.DivMod(n, big.NewInt(58), m)
+		out = string(digits[m.Int64()]) + out
+	}
+	for i := 0; i < len(b) && b[i] == 0; i++ {
+		out = "1" + out
+	}
+	return out
 }
 
 // changeMember changes one text in a card that stays JSON.

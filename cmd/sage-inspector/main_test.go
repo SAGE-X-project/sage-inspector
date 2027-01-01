@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/sage-x-project/sage-inspector/pkg/inspect"
 )
@@ -115,5 +116,57 @@ func TestUsage(t *testing.T) {
 func TestPrintable(t *testing.T) {
 	if got := printable("a\x1b[2J\r\n\u009b\u202eé\t\xff"); got != `a\x1b[2J\r\n\u009b\u202eé`+"\t\uFFFD" {
 		t.Errorf("%q", got)
+	}
+}
+
+// Runes that a terminal acts on, or that change the order of a text: CSI, a
+// right-to-left override, a line separator and a tag, which a header field may
+// hold, and ESC and DEL, which it may not.
+const (
+	inField  = "\u009b31m\u202e\u2028\U000e0041"
+	controls = inField + "\x1b[2J\x7f"
+)
+
+// TestEscapedOutput: nothing that the command prints holds such a rune, and the
+// JSON report still says what was there.
+func TestEscapedOutput(t *testing.T) {
+	path := write(t, "request.http", []byte("GET /"+inField+" HTTP/1.1\r\nHost: b.example\r\nSignature-Input: sig1=();keyid=\"x\"\r\nSignature: sig1=:AA==:\r\nContent-Digest: é"+inField+"\r\n\r\n"))
+	for _, tc := range []struct {
+		code int
+		args []string
+	}{
+		{exitFailed, []string{"request", "-f", path}},
+		{exitFailed, []string{"request", "-json", "-f", path}},
+		{exitUsage, []string{"request", "-f", "/none/" + controls}},
+		{exitUsage, []string{"request", "-f", path, "-key", controls}},
+		{exitUsage, []string{"vectors", "-dir", "/none/" + controls}},
+		{exitUsage, []string{"card", controls}},
+		{exitUsage, []string{"card", "-" + controls}},
+		{exitUsage, []string{controls}},
+	} {
+		code, out, errs := call(tc.args...)
+		if code != tc.code || out+errs == "" {
+			t.Errorf("%q: exit %d", tc.args, code)
+		}
+		for _, r := range out + errs {
+			if r != '\n' && r != '\t' && !unicode.IsPrint(r) {
+				t.Errorf("%q prints %U", tc.args, r)
+			}
+		}
+	}
+	if _, out, _ := call("request", "-f", path); !strings.Contains(out, `https://b.example/\u009b31m\u202e\u2028\U000e0041`) {
+		t.Errorf("the text does not show the target:\n%s", out)
+	}
+	_, out, _ := call("request", "-json", "-f", path)
+	var r inspect.MessageReport
+	if err := json.Unmarshal([]byte(out), &r); err != nil || r.ContentDigest != "é"+inField || !strings.Contains(out, "é") {
+		t.Errorf("%q, %v", r.ContentDigest, err)
+	}
+}
+
+func TestEscapeJSON(t *testing.T) {
+	in := `{"a": "é` + controls + `<\u0000"}`
+	if got := string(escapeJSON([]byte(in))); got != `{"a": "é\u009b31m\u202e\u2028\udb40\udc41\u001b[2J\u007f<\u0000"}` {
+		t.Errorf("%s", got)
 	}
 }

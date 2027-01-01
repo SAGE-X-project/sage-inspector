@@ -3,7 +3,7 @@
 //
 //	sage-inspector vectors  [-dir ../sage-spec/v1/vectors] [-json]
 //	sage-inspector request  -f request.http  [-key <hex public key>] [-ignore-age] [-json]
-//	sage-inspector response -f response.http -request request.http [-key <hex>] [-ignore-age] [-json]
+//	sage-inspector response -f response.http -request request.http [-key <hex>] [-request-label <label>] [-ignore-age] [-json]
 //	sage-inspector card     -f agent-card.json [-key <hex>] [-json]
 //	sage-inspector version
 //
@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/sage-x-project/sage-inspector/pkg/inspect"
 )
@@ -54,7 +56,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(escaped{stderr})
 	code, err := commands[args[0]](&command{FlagSet: flags, args: args[1:], out: stdout})
 	switch {
 	case errors.Is(err, flag.ErrHelp):
@@ -86,9 +88,12 @@ func (c *command) parse() error {
 // report prints v as JSON, or its text.
 func (c *command) report(asJSON bool, v any, lines []string) error {
 	if asJSON {
-		enc := json.NewEncoder(c.out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(v)
+		data, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			return err
+		}
+		_, err = c.out.Write(append(escapeJSON(data), '\n'))
+		return err
 	}
 	for _, l := range lines {
 		if _, err := fmt.Fprintln(c.out, printable(l)); err != nil {
@@ -110,6 +115,37 @@ func printable(s string) string {
 		b.WriteString(strings.Trim(strconv.QuoteRuneToASCII(r), "'"))
 	}
 	return b.String()
+}
+
+// escapeJSON writes the runes that printable escapes as \u in the strings of a
+// JSON text. Outside of its strings there is none but the line feed.
+func escapeJSON(data []byte) []byte {
+	var out []byte
+	for _, r := range string(data) {
+		if r == '\n' || unicode.IsPrint(r) {
+			out = utf8.AppendRune(out, r)
+			continue
+		}
+		for _, unit := range utf16.Encode([]rune{r}) {
+			out = fmt.Appendf(out, `\u%04x`, unit)
+		}
+	}
+	return out
+}
+
+// escaped writes text with printable. Package flag repeats the command line in
+// its errors.
+type escaped struct{ io.Writer }
+
+func (e escaped) Write(p []byte) (int, error) {
+	lines := strings.Split(string(p), "\n")
+	for i := range lines {
+		lines[i] = printable(lines[i])
+	}
+	if _, err := io.WriteString(e.Writer, strings.Join(lines, "\n")); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 func runVersion(c *command) (int, error) {

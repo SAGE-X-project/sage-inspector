@@ -71,6 +71,18 @@ func ReadCard(data []byte) (*Card, error) {
 	return c, c.checkValues(root)
 }
 
+// CardKey names one key of a card.
+type CardKey struct{ ID, Type string }
+
+// Keys returns the keys that the card lists.
+func (c *Card) Keys() []CardKey {
+	out := make([]CardKey, len(c.keys))
+	for i, e := range c.keys {
+		out[i] = CardKey{e.text("id"), e.text("type")}
+	}
+	return out
+}
+
 // checkValues checks the members with a fixed form.
 func (c *Card) checkValues(root *Object) error {
 	fixed := map[string][]any{

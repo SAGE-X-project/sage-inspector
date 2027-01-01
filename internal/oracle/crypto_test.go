@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -39,6 +40,7 @@ func TestEd25519Keys(t *testing.T) {
 		"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
 		"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
 		"ed" + f + "7f", "ee" + f + "7f", "ed" + f + "ff", "ff" + f + "7f", "00",
+		"02" + zero + "00", // not on the curve
 	} {
 		raw, err := hex.DecodeString(h)
 		if err != nil {
@@ -47,6 +49,13 @@ func TestEd25519Keys(t *testing.T) {
 		if _, err := ParseKey(AlgEd25519, raw); PlaceOf(err) != KeyEd25519 {
 			t.Errorf("%s: %v", h, err)
 		}
+	}
+}
+
+// TestEd25519Curve: every key of a seed is a point of the curve.
+func TestEd25519Curve(t *testing.T) {
+	for i := range 64 {
+		testKey(t, fmt.Sprintf("%sed25519/%d", labelPrefix, i))
 	}
 }
 

@@ -57,6 +57,9 @@ func (m Message) checkParams(s *Signature) error {
 			return refuse(MessageParams, "the parameter %q has a value of another type", p.Key)
 		}
 	}
+	if s.has("alg") && !slices.Contains([]string{AlgEd25519, AlgES256K, AlgP256}, s.Alg) {
+		return refuse(MessageParams, "alg names no algorithm of 01 §3")
+	}
 	required := []string{"keyid", "created"}
 	if m.Request == nil {
 		required = append(required, "nonce")
@@ -77,7 +80,7 @@ func (m Message) checkCoverage(s *Signature) error {
 	required := derived[:3:3]
 	if m.Request != nil {
 		required = []string{"@status", "@method;req", "@target-uri;req", "@authority;req", "signature;req"}
-		if len(m.Request.Header.Values("Content-Digest")) > 0 {
+		if len(m.Request.Header.Values("Content-Digest")) > 0 || len(m.Request.Body) > 0 {
 			required = append(required, "content-digest;req")
 		}
 	}
@@ -204,23 +207,14 @@ func (m Message) component(item Item) (string, error) {
 			break
 		}
 	}
-	scheme, authority, query := splitTarget(m.Target)
 	switch name {
 	case "@method":
 		return m.Method, nil
-	case "@target-uri":
-		return m.Target, nil
-	case "@scheme":
-		return scheme, nil
-	case "@query":
-		return "?" + query, nil
 	case "@status":
 		return strconv.Itoa(m.Status), nil
-	case "@authority":
-		if !normalAuthority(scheme, authority) {
-			return "", refuse(MessageCover, "@authority %q is not a lower-case host with a port only when it is not the default", authority)
-		}
-		return authority, nil
+	case "@target-uri", "@scheme", "@authority", "@query":
+		t, err := parseTarget(m.Target)
+		return map[string]string{"@target-uri": m.Target, "@scheme": t.scheme, "@authority": t.authority, "@query": t.query}[name], err
 	}
 	lines := m.Header.Values(name)
 	if strings.HasPrefix(name, "@") || len(lines) == 0 {
@@ -229,27 +223,11 @@ func (m Message) component(item Item) (string, error) {
 	trimmed := make([]string, len(lines))
 	for i, l := range lines {
 		trimmed[i] = strings.Trim(l, " \t")
-	}
-	return strings.Join(trimmed, ", "), nil
-}
-
-// splitTarget splits an absolute URI without changing its text.
-func splitTarget(target string) (scheme, authority, query string) {
-	scheme, rest, _ := strings.Cut(target, "://")
-	rest, query, _ = strings.Cut(rest, "?")
-	authority, _, _ = strings.Cut(rest, "/")
-	return scheme, authority, query
-}
-
-func normalAuthority(scheme, authority string) bool {
-	host, port := authority, ""
-	if i := strings.LastIndexByte(authority, ':'); i >= 0 && !strings.HasSuffix(authority, "]") {
-		host, port = authority[:i], authority[i+1:]
-		if n, err := strconv.ParseUint(port, 10, 16); err != nil || strconv.FormatUint(n, 10) != port {
-			return false
+		// The base is ASCII, and a control character could add a line to it
+		// (RFC 9421 §2.5).
+		if strings.ContainsFunc(trimmed[i], func(r rune) bool { return r != '\t' && (r < ' ' || r > '~') }) {
+			return "", refuse(MessageCover, "%s has a control character or one that is not ASCII", item)
 		}
 	}
-	standard := map[string]string{"http": "80", "https": "443"}[scheme]
-	return host != "" && standard != "" && port != standard &&
-		host == strings.ToLower(host) && !strings.ContainsAny(host, "@ \t")
+	return strings.Join(trimmed, ", "), nil
 }

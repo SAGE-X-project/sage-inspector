@@ -4,11 +4,12 @@
 //	sage-inspector vectors -dir ../sage-spec/v1/vectors [-json]
 //	sage-inspector request  -f request.http  [-key <hex public key>] [-ignore-age] [-json]
 //	sage-inspector response -f response.http -request request.http [-key <hex>] [-ignore-age] [-json]
-//	sage-inspector card     -f agent-card.json [-json]
+//	sage-inspector card     -f agent-card.json [-key <hex>] [-json]
 //	sage-inspector version
 //
-// request/response read raw HTTP/1.x messages (as captured on the wire);
-// without -key they only explain the signature, with it they verify.
+// request and response read raw HTTP/1.x messages (as captured on the wire).
+// Without -key they only explain the message. No command asks a registry, so
+// "verified" means verified with the given key.
 package main
 
 import (
@@ -33,7 +34,7 @@ const (
 	exitOK         = 0
 	exitFailed     = 1 // a check failed
 	exitUsage      = 2 // the input or the command line is wrong
-	exitIncomplete = 3 // no check failed, but not everything was checked
+	exitIncomplete = 3 // no check failed, but a check was left out
 )
 
 func main() {

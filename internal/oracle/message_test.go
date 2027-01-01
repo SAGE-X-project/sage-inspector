@@ -99,6 +99,7 @@ func TestRequestRules(t *testing.T) {
 		{"no DID", list + `);keyid="abc";created=1000` + nonce, 1000, MessageSigner},
 		{"alg of another key", list + ")" + params + `;alg="es256k"`, 1000, MessageVerify},
 		{"alg", list + ")" + params + `;alg="ed25519"`, 1000, ""},
+		{"unknown alg", list + ")" + params + `;alg="hmac-sha256"`, 1000, MessageParams},
 	} {
 		if got := firstRefusal(t, signedMessage(t, testRequest(), tc.input), tc.now); got != tc.want {
 			t.Errorf("%s: refused at %q, want %q", tc.name, got, tc.want)
@@ -132,6 +133,10 @@ func TestChangedRequest(t *testing.T) {
 		{"no input", header("Signature-Input"), MessageParse},
 		{"another label", header("Signature", "sig2=:AA==:"), MessageParse},
 		{"two labels", func(m *Message) { m.Header.Set("Signature", m.Header.Get("Signature")+", sig2=:AA==:") }, MessageParse},
+		{"control character", header("X-Two", "a\n\"@method\": GET"), MessageCover},
+		{"not ASCII", header("X-Two", "é"), MessageCover},
+		{"target", func(m *Message) { m.Target = "https://b.example:443/a?q=1" }, MessageCover},
+		{"parameter of Signature", func(m *Message) { m.Header.Set("Signature", m.Header.Get("Signature")+";a") }, MessageParse},
 		{"signature as text", header("Signature", `sig1="AA=="`), MessageParse},
 		{"8 KiB", header("Signature", `sig1=:AA==:;a="`+strings.Repeat("a", maxFieldBytes)+`"`), FieldSize},
 		{"64 KiB", header("X-Long", strings.Repeat("a", maxHeaderBytes)), FieldSize},
@@ -194,15 +199,25 @@ func TestReadSignature(t *testing.T) {
 	}
 }
 
-func TestAuthority(t *testing.T) {
-	for target, want := range map[string]bool{
-		"https://a.example/": true, "https://a.example:8443": true, "http://a.example:443/x": true, "https://[::1]:8443/": true, "https://[::1]/": true,
-		"https://a.example:443/": false, "http://a.example:80": false, "https://A.example/": false, "https://u@a.example/": false,
-		"https://a.example:/": false, "https://a.example:0443/": false, "https:///x": false, "/x": false, "ftp://a.example/": false,
+func TestTarget(t *testing.T) {
+	for target, want := range map[string]targetParts{
+		"https://a.example/":           {"https", "a.example", "?"},
+		"https://a.example:8443?":      {"https", "a.example:8443", "?"},
+		"http://a.example:443/%2F?a=?": {"http", "a.example:443", "?a=?"},
+		"https://[::1]:8443/x":         {"https", "[::1]:8443", "?"},
+		"https://[::1]":                {"https", "[::1]", "?"},
 	} {
-		scheme, authority, _ := splitTarget(target)
-		if got := normalAuthority(scheme, authority); got != want {
-			t.Errorf("%s: %v", target, got)
+		if got, err := parseTarget(target); err != nil || got != want {
+			t.Errorf("%s: %+v, %v", target, got, err)
+		}
+	}
+	for _, target := range []string{
+		"https://a.example:443/", "http://a.example:80", "https://A.example/", "https://u@a.example/", "https://a.example:/", "https://a.example:0443/",
+		"https://a.example:65536/", "https:///x", "/x", "ftp://a.example/", "https://a.example/#x", "https://a.example/%2", "https://a.example/[", "https://a.example/\x00",
+		"https://a.example/é", "https://[::1/", "https://[1.2.3.4]/", "https://[]/", "https://a%2eb/", "HTTPS://a.example/", "",
+	} {
+		if got, err := parseTarget(target); PlaceOf(err) != MessageCover {
+			t.Errorf("%s: %+v, %v", target, got, err)
 		}
 	}
 }
@@ -225,6 +240,12 @@ func TestResponseRules(t *testing.T) {
 		if got := firstRefusal(t, signedMessage(t, response, "("+strings.Join(list, " ")+" "+extra+params), 1000); got != MessageCover {
 			t.Errorf("with %s: refused at %q", extra, got)
 		}
+	}
+	noDigest := request
+	noDigest.Header = request.Header.Clone()
+	noDigest.Header.Del("Content-Digest")
+	if got := firstRefusal(t, signedMessage(t, Message{Status: 200, Header: http.Header{}, Request: &noDigest}, "("+strings.Join(list[:5], " ")+params), 1000); got != MessageCover {
+		t.Errorf("a request with a body and without a digest: refused at %q", got)
 	}
 	body := response
 	body.Body = []byte("{}")

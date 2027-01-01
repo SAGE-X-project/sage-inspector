@@ -97,8 +97,9 @@ func yCoordinate(point []byte) *big.Int {
 	return new(big.Int).SetBytes(b)
 }
 
-// checkEd25519 refuses an encoding with y >= p and the points of small order,
-// which have one of five values of y: 0, 1, -1 and two of order 8.
+// checkEd25519 refuses an encoding with y >= p, a y that is not on the curve
+// -x^2 + y^2 = 1 + d x^2 y^2, and the points of small order, which have one of
+// five values of y: 0, 1, -1 and two of order 8.
 func checkEd25519(raw []byte) error {
 	if len(raw) != ed25519.PublicKeySize {
 		return refuse(KeyEd25519, "an Ed25519 key has 32 bytes, not %d", len(raw))
@@ -106,6 +107,16 @@ func checkEd25519(raw []byte) error {
 	y, p := yCoordinate(raw), fieldPrime()
 	if y.Cmp(p) >= 0 {
 		return refuse(KeyEd25519, "the key is not in its canonical encoding")
+	}
+	// x^2 = (y^2 - 1) / (d y^2 + 1) with d = -121665/121666. The quotient is a
+	// square when the product of both parts is one.
+	d := new(big.Int).ModInverse(big.NewInt(121666), p)
+	d.Mod(d.Mul(d, big.NewInt(-121665)), p)
+	square := new(big.Int).Mul(y, y)
+	above := new(big.Int).Sub(square, big.NewInt(1))
+	below := new(big.Int).Add(d.Mul(d, square), big.NewInt(1))
+	if big.Jacobi(above.Mod(above.Mul(above, below), p), p) < 0 {
+		return refuse(KeyEd25519, "the key is not a point of the curve")
 	}
 	eighth, _ := new(big.Int).SetString("2707385501144840649318225287225658788936804267575313519463743609750303402022", 10)
 	for _, small := range []*big.Int{big.NewInt(0), big.NewInt(1), new(big.Int).Sub(p, big.NewInt(1)), eighth, new(big.Int).Sub(p, eighth)} {

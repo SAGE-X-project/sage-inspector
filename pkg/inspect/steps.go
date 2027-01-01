@@ -1,13 +1,16 @@
 package inspect
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/sage-x-project/sage/core"
+	"github.com/sage-x-project/sage/core/card"
 	"github.com/sage-x-project/sage/core/clock"
 	"github.com/sage-x-project/sage/core/crypto"
+	"github.com/sage-x-project/sage/core/did"
 	"github.com/sage-x-project/sage/core/httpsig"
 	"github.com/sage-x-project/sage/core/replay"
 
@@ -137,9 +140,46 @@ func parsePlace(err error) oracle.Place {
 	return oracle.MessageParse
 }
 
+// checkPlace does the same for the signature base, which the library builds only
+// after the checks of step 2.
 func checkPlace(err error) oracle.Place {
-	if reasonOf(err) == "parameters" {
+	switch reasonOf(err) {
+	case "parameters", "algorithm":
 		return oracle.MessageParams
 	}
 	return oracle.MessageCover
+}
+
+// noRegistry is a resolver that has no registry. It notes that it was asked,
+// which the library does only for a card that passed every step before.
+type noRegistry struct{ asked bool }
+
+var errNoRegistry = errors.New("no registry was asked")
+
+func (r *noRegistry) Resolve(context.Context, did.DID) (did.Record, did.Observation, error) {
+	r.asked = true
+	return did.Record{}, did.Observation{}, errNoRegistry
+}
+
+// libraryCard runs the steps 1 to 4 of 07 §3 with the library. The library's
+// verifier always asks a registry after them; here this only shows that it got
+// that far.
+func libraryCard(data []byte, now time.Time) libraryResult {
+	settings, err := core.NewSettings(core.WithSpecVersion(SpecVersion))
+	if err != nil {
+		return libraryResult{Err: err}
+	}
+	registry := &noRegistry{}
+	v, err := card.NewVerifier(clock.NewFixed(now), settings, registry)
+	if err != nil {
+		return libraryResult{Err: err}
+	}
+	_, err = v.Verify(context.Background(), did.DID{}, data)
+	switch {
+	case registry.asked:
+		return libraryResult{}
+	case err == nil:
+		err = errors.New("the library verified a card without a registry")
+	}
+	return libraryResult{Err: err}
 }

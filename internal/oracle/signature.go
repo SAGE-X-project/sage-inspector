@@ -130,6 +130,9 @@ func read(inputs, values []member, label string) (*Signature, error) {
 	if sig.value, ok = value.Item.Value.([]byte); k == 0 || !ok {
 		return sig, refuse(MessageParse, "Signature has no byte sequence with the label %q", label)
 	}
+	if len(value.Item.Params) > 0 {
+		return sig, refuse(MessageParse, "the member %q of Signature has a parameter", label)
+	}
 	if input.Text != sig.Params {
 		return sig, refuse(MessageParse, "Signature-Input is not in its canonical form")
 	}

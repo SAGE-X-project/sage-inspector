@@ -51,3 +51,11 @@ The signed peer-binding suite derives its accept/reject expectations from
 TRANSPORT-01/02/04 and HPKE-02. It uses only the explicitly public seed-1 and
 seed-2 keys already attributed in `completion010.json`; independent Node
 signing and verification are confined to these bounded test messages.
+
+The seven files in `0.9.0-draft.1.1/` are exact copies of `v1/vectors/*.json`
+of `sage-spec` at commit `ea081be40c84a7ec3896e822f0c6d04b0ff3a1a2` (Apache-2.0,
+Copyright 2026 SAGE-X-project). Unlike the files above they were written by a
+generator that uses the Go core (`generator` in each file), so they are not
+independent of it. `sage-spec` checks them with a program of its own, written
+from the text of the specification (`v1/vectors/check`). Every key in them is
+derived from a public label.

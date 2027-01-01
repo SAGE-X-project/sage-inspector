@@ -3,8 +3,8 @@
 The new **0.10.0 conformance foundation** loads independently sourced test vectors,
 runs a reference implementation or an explicitly selected core adapter, and writes
 an evidence report. It lives in `pkg/conformance` and has no SAGE core imports.
-The standalone command is `sage-conformance`; the historical `sage-inspector`
-commands are retained separately and do not implement the revised profile.
+The standalone command is `sage-conformance`. The command `sage-inspector` is
+separate and belongs to SAGE 0.9.0-draft.1.1, not to the revised profile.
 
 ## Run the new foundation
 
@@ -30,6 +30,20 @@ make test-foundation
 # exit3: one case PASS, the remaining25 NOT_RUN
 ```
 
+## Check 0.9.0-draft.1.1
+
+```sh
+go run ./cmd/sage-inspector vectors
+# 212 passed, 0 failed, 0 not run (spec 0.9.0-draft.1.1)
+```
+
+This runs the seven published vector suites against the Go library `sage/core`.
+For 116 of the 212 vectors the inspector also has checks of its own, which use no
+SAGE code; for the other 96 the published files are the only judge. The same
+command explains captured requests, responses and agent cards. It asks no
+registry. See [sage-inspector commands](docs/legacy-commands.md) for the results,
+the exit codes and what is independent.
+
 ## Connect another implementation
 
 ```sh
@@ -40,7 +54,8 @@ make test-foundation
 
 Adapters receive only case identity, operation and input over stdin; they never
 receive expected output. One bounded JSON observation on stdout is compared by
-Inspector. Real Go/Rust core adapters are available under `adapters/`. The
+Inspector. Real Go/Rust core adapters are available under `adapters/`;
+`adapters/go-draft1` is the one for `sage/core` (0.9.0-draft.1.1). The
 [example adapter](examples/reference-adapter/main.go) demonstrates the transport
 using the same reference primitives, so it is **not a second independent core**.
 See the [fixture/report/adapter contract](docs/conformance.md).
@@ -52,8 +67,7 @@ actual results, subject revision, executable hash when available, runtime and ti
 Empty, malformed, wrong-version or duplicate-case suites are rejected.
 
 [Implementation verification](docs/foundation-verification.md) records this delivery's
-checks and limits. [Legacy commands](docs/legacy-commands.md) document the older
-core-linked tools. This foundation does not change existing core implementations,
+checks and limits. This foundation does not change existing core implementations,
 protocol documentation or historical vectors.
 
 ## Next work

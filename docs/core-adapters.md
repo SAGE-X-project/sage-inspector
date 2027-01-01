@@ -17,6 +17,28 @@ UNSUPPORTED는 이 연산 계약으로 관측할 수 없다는 뜻이다. 코어
 JSON 시험은 원시 바이트를 코어에 전달한다. 외부 요청 JSON만 파싱하고 내부 문서의
 중복 키나 숫자를 정규화하지 않는다. canonicalization 출력의 정확성은 INS-03 대상이다.
 
+## `sage/core`용 어댑터 (0.9.0-draft.1.1)
+
+`adapters/go-draft1`은 `github.com/sage-x-project/sage/core`를 `go.mod`에 적힌 버전으로 호출한다.
+형제 디렉터리의 checkout은 필요하지 않다.
+
+| 연산 | 호출하는 코어 API |
+|---|---|
+| json.syntax, jcs.canonicalize | `jcs.Canonicalize` (숫자를 허용한 한도) |
+| signature.verify | `crypto.ParsePublicKey`, `crypto.ParseSignature`, `crypto.Verify` |
+| rfc9421.base | `httpsig.Parse`, `httpsig.RequestBase`, `httpsig.ResponseBase` |
+| sage.content-digest | `httpsig.CheckDigest` |
+
+DID, 레지스트리 기록, 세션, HPKE, `sage.http.verify`, `rfc9421.archived.verify`는 UNSUPPORTED로 답한다.
+시험 묶음의 입력이 0.10.0의 이름과 기록을 쓰기 때문이다.
+묶음은 0.10.0의 기대값을 담고 있어서 두 버전의 규칙이 다른 사례는 FAIL로 나온다.
+어떤 사례가 왜 다른지는 `adapters/go-draft1/main_test.go`의 `otherRules`에 적었다.
+0.9.0-draft.1.1 자체의 벡터는 `sage-inspector vectors`로 확인한다.
+
+`adapters/go`와 모듈을 나눈 이유는 다음과 같다. `adapters/go`는 CI 작업마다 고정한 commit의
+sage checkout과 함께 빌드한다. 그 모듈에 `sage/core`를 더하면 `golang.org/x/crypto`와
+`golang.org/x/sys` 버전이 함께 올라가 고정한 빌드가 모두 달라진다.
+
 ## 고정한 주체와 결과
 
 | 주체 | revision | PASS | FAIL | UNSUPPORTED |

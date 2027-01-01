@@ -11,6 +11,12 @@ const (
 	typeEd25519   = 1
 )
 
+// Limits of 06 §3.
+const (
+	maxKeys          = 32
+	maxEndpointBytes = 2 << 10
+)
+
 // Record holds the members of a registry record that 06 §3.1 and 07 §3 use.
 type Record struct {
 	DID      string
@@ -48,10 +54,21 @@ func (r Record) possession(k RecordKey, pub Key) error {
 	return at(KeyProof, "an entry has no valid proof of possession", pub.verify(digest[:], digest[:], k.Signature))
 }
 
+// checkLimits checks the limits of 06 §3 for the members of Record.
+func (r Record) checkLimits() error {
+	if len(r.Endpoint) > maxEndpointBytes || len(r.Keys) > maxKeys {
+		return refuse(RecordLimits, "the record has an endpoint of more than %d bytes or more than %d keys", maxEndpointBytes, maxKeys)
+	}
+	return nil
+}
+
 // SigningKey selects the signing key of 06 §3.1 and returns it with its type.
 func (r Record) SigningKey() (Key, int, error) {
 	if !r.Active {
 		return Key{}, 0, refuse(RecordActive, "the agent is not active")
+	}
+	if err := r.checkLimits(); err != nil {
+		return Key{}, 0, err
 	}
 	var last error
 	for _, typ := range []int{typeSecp256k1, typeEd25519} {

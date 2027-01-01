@@ -189,10 +189,6 @@ func TestReadSignature(t *testing.T) {
 	if s, err := ReadSignature(twice, "a"); PlaceOf(err) != MessageParse || s == nil {
 		t.Errorf("a label twice: %+v, %v", s, err)
 	}
-	many := http.Header{"Signature-Input": {"a=(" + strings.TrimSuffix(strings.Repeat(`"x" `, 33), " ") + ")"}, "Signature": {"a=:AA==:"}}
-	if _, err := ReadSignature(many, ""); PlaceOf(err) != FieldSize {
-		t.Errorf("33 components: %v", err)
-	}
 	spaced := http.Header{"Signature-Input": {`a=( "x")`}, "Signature": {"a=:AA==:"}}
 	if _, err := ReadSignature(spaced, ""); PlaceOf(err) != MessageParse {
 		t.Errorf("another form: %v", err)

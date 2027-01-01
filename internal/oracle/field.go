@@ -173,7 +173,11 @@ func (p *fieldParser) bare() (any, error) {
 		if end < 0 {
 			return nil, p.fail("a byte sequence with an end")
 		}
-		b, err := base64.StdEncoding.Strict().DecodeString(p.s[p.i : p.i+end])
+		text := p.s[p.i : p.i+end]
+		if strings.Trim(text, letters+digits+"+/=") != "" { // the decoder skips line breaks
+			return nil, p.fail("the start of a byte sequence in base64")
+		}
+		b, err := base64.StdEncoding.Strict().DecodeString(text)
 		p.i += end + 1
 		return b, err
 	case p.take('?'):

@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -212,12 +213,19 @@ func entryKey(e *Object) (*Key, error) {
 	return &key, nil
 }
 
+// isKeyNumber reports whether n is a position in the keys[] of a record (07 §1),
+// which has a limit (06 §3).
+func isKeyNumber(n string) bool {
+	i, err := strconv.Atoi(n)
+	return err == nil && i >= 1 && i <= maxKeys
+}
+
 func (c *Card) checkMethod() error {
 	d, n, err := ParseKeyID(c.Method)
 	if err != nil {
 		return at(CardMethod, "verificationMethod", err)
 	}
-	if n == "" || n == "0" || d.Canonical() != c.id.Canonical() {
+	if !isKeyNumber(n) || d.Canonical() != c.id.Canonical() {
 		return refuse(CardMethod, "verificationMethod is not <DID>#key-<n> with the DID of the card")
 	}
 	return nil
@@ -228,7 +236,7 @@ func (c *Card) checkOptions() error {
 	var found []*Object
 	for _, e := range c.keys {
 		d, n, err := ParseKeyID(e.text("id"))
-		if err != nil || n == "" || n == "0" || d.Canonical() != c.id.Canonical() {
+		if err != nil || !isKeyNumber(n) || d.Canonical() != c.id.Canonical() {
 			return refuse(CardOptions, "the id of a key is not <DID>#key-<n> with the DID of the card")
 		}
 		if owner, err := ParseDID(e.text("controller")); err != nil || owner.Canonical() != c.id.Canonical() {
@@ -271,6 +279,9 @@ func (c *Card) CheckRecord(r Record) error {
 	}
 	if !r.Active {
 		return refuse(CardRecord, "the agent is not active")
+	}
+	if err := r.checkLimits(); err != nil {
+		return at(CardRecord, "the record", err)
 	}
 	if c.Key == nil || !r.Eligible(*c.Key) {
 		return refuse(CardRecord, "the key of the proof is not an eligible signing key of the record")

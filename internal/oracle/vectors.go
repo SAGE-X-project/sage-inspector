@@ -73,21 +73,21 @@ func refuseMessages(in *args) error {
 	seen := map[string]bool{}
 	now := time.Unix(in.number("verify_at"), 0)
 	for _, m := range in.list("rejected_first") {
-		if accept(m, in.text("key_label"), now, seen) == nil {
+		if accept(m, now, seen) == nil {
 			return errors.New("a message of rejected_first is accepted")
 		}
 	}
 	for _, m := range in.list("prior") {
-		if err := accept(m, in.text("key_label"), now, seen); err != nil {
+		if err := accept(m, now, seen); err != nil {
 			return fmt.Errorf("a message of prior is refused: %w", err)
 		}
 	}
-	return accept(in, in.text("key_label"), now, seen)
+	return accept(in, now, seen)
 }
 
 // accept runs the steps of 03 §5 up to the replay store, which is seen.
-func accept(in *args, label string, now time.Time, seen map[string]bool) error {
-	m := in.message()
+func accept(in *args, now time.Time, seen map[string]bool) error {
+	m, label := in.message(), in.text("key_label")
 	if in.err != nil {
 		return in.err
 	}
@@ -201,6 +201,9 @@ func (a *args) record(name string) Record {
 		r.Endpoint = o.text("endpoint")
 	}
 	for _, k := range o.list("keys") {
+		if _, isBool := k.m["verified"].(bool); !isBool {
+			k.fail("verified")
+		}
 		r.Keys = append(r.Keys, RecordKey{Type: int(k.number("type")), Data: k.bytes("key_data"), Signature: k.bytes("signature")})
 		if k.err != nil {
 			a.err = k.err

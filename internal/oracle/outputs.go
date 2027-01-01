@@ -94,29 +94,37 @@ func (c *comparison) signature(in *args) {
 		label = in.text("scalar_label")
 	}
 	key, err := LabelKey(label)
-	c.check(err)
+	if err != nil {
+		c.check(err)
+		return
+	}
 	seed := sha256.Sum256([]byte(label))
 	c.is("public_key", hex.EncodeToString(key.Bytes))
 	sig, err := hex.DecodeString(c.text("signature"))
 	c.check(err)
 	c.check(key.Verify(message, sig))
-	switch key.Alg {
-	case AlgEd25519:
-		c.is("seed", hex.EncodeToString(seed[:]))
-	case AlgP256: // its signature is not deterministic
+	if key.Alg == AlgP256 { // its signature is not deterministic
 		c.is("private_scalar", hex.EncodeToString(p256Scalar(seed[:])))
 		return
-	case AlgES256K:
-		c.is("private_scalar", hex.EncodeToString(seed[:]))
-		c.is("public_key_compressed", hex.EncodeToString(append([]byte{2 + key.Bytes[64]&1}, key.Bytes[1:33]...)))
-		c.is("ethereum_address", key.EthereumAddress())
-		c.is("signature_rs", hex.EncodeToString(sig[:min(64, len(sig))]))
-		c.is("recovery_id", json.Number(fmt.Sprint(sig[len(sig)-1])))
 	}
-	c.is("key_id", key.ID())
+	// The members that are parts of the signature are compared with parts of this
+	// one, whose length is known.
 	own, err := signWithLabel(label, message, ethcrypto.Keccak256(message))
-	c.check(err)
+	if err != nil {
+		c.check(err)
+		return
+	}
 	c.is("signature", hex.EncodeToString(own))
+	c.is("key_id", key.ID())
+	if key.Alg == AlgEd25519 {
+		c.is("seed", hex.EncodeToString(seed[:]))
+		return
+	}
+	c.is("private_scalar", hex.EncodeToString(seed[:]))
+	c.is("public_key_compressed", hex.EncodeToString(append([]byte{2 + key.Bytes[64]&1}, key.Bytes[1:33]...)))
+	c.is("ethereum_address", key.EthereumAddress())
+	c.is("signature_rs", hex.EncodeToString(own[:64]))
+	c.is("recovery_id", json.Number(fmt.Sprint(own[64])))
 }
 
 func (c *comparison) keyID(in *args) {
@@ -244,7 +252,7 @@ func (c *comparison) accepted(in *args) {
 	c.is("accepted", refuseMessages(in) == nil)
 	now, seen, own := time.Unix(in.number("verify_at"), 0), map[string]bool{}, []any{}
 	for _, m := range in.list("rejected_first") {
-		if RefusedAt(accept(m, in.text("key_label"), now, seen), MessageDigest) {
+		if RefusedAt(accept(m, now, seen), MessageDigest) {
 			own = append(own, "digest")
 		}
 	}

@@ -172,7 +172,7 @@ func (m Message) checkDigest() error {
 	if err != nil {
 		return at(MessageDigest, "Content-Digest", err)
 	}
-	if len(members) == 0 && len(m.Body) == 0 {
+	if len(m.Header.Values("Content-Digest")) == 0 && len(m.Body) == 0 {
 		return nil
 	}
 	if len(members) != 1 || members[0].Key != "sha-256" || len(members[0].Item.Params) > 0 {
@@ -211,6 +211,9 @@ func (m Message) component(item Item) (string, error) {
 	case "@method":
 		return m.Method, nil
 	case "@status":
+		if m.Status < 100 || m.Status > 599 { // RFC 9110 §15
+			return "", refuse(MessageCover, "%d is no status code", m.Status)
+		}
 		return strconv.Itoa(m.Status), nil
 	case "@target-uri", "@scheme", "@authority", "@query":
 		t, err := parseTarget(m.Target)

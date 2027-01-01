@@ -41,6 +41,7 @@ const (
 
 	DIDParse     Place = "the DID is parsed (06 §1)"
 	RecordActive Place = "is_active of the record is checked (06 §3)"
+	RecordLimits Place = "the sizes of the record are checked (06 §3)" // no vector names it
 	KeySelect    Place = "the signing key is selected (06 §3.1)"
 	KeyProof     Place = "the proof of possession is verified (06 §4)"
 

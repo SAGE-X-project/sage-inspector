@@ -39,8 +39,12 @@ type Signature struct {
 	value  []byte
 }
 
-// Labels returns the labels in Signature-Input, in the order received.
+// Labels returns the labels in Signature-Input, in the order received, or none
+// for a message over the limits of 03 §1.
 func Labels(h http.Header) []string {
+	if PlaceOf(checkFields(h)) == FieldSize {
+		return nil
+	}
 	members, _ := dictionary(h, "Signature-Input")
 	var out []string
 	for _, m := range members {
@@ -51,7 +55,7 @@ func Labels(h http.Header) []string {
 
 // ReadSignature is step 1 of 03 §5. label is "" when the caller names none. A
 // signature that can be read but is refused is returned with the refusal, so
-// that it can still be explained.
+// that it can still be explained. One over the limits of 03 §1 is not returned.
 func ReadSignature(h http.Header, label string) (*Signature, error) {
 	if err := checkFields(h); err != nil && PlaceOf(err) == FieldSize {
 		return nil, err
@@ -114,6 +118,9 @@ func read(inputs, values []member, label string) (*Signature, error) {
 	if n == 0 || !input.IsList {
 		return nil, refuse(MessageParse, "Signature-Input has no signature with the label %q", label)
 	}
+	if len(input.List) > maxComponents {
+		return nil, refuse(FieldSize, "the signature covers more than %d components", maxComponents)
+	}
 	sig := &Signature{Label: label, list: input.List, params: input.Item.Params}
 	for _, item := range input.List {
 		if _, ok := item.Value.(string); !ok {
@@ -135,9 +142,6 @@ func read(inputs, values []member, label string) (*Signature, error) {
 	}
 	if input.Text != sig.Params {
 		return sig, refuse(MessageParse, "Signature-Input is not in its canonical form")
-	}
-	if len(sig.list) > maxComponents {
-		return sig, refuse(FieldSize, "the signature covers more than %d components", maxComponents)
 	}
 	return sig, nil
 }

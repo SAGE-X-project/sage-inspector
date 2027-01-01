@@ -34,7 +34,7 @@ make test-foundation
 
 ```sh
 go run ./cmd/sage-inspector vectors
-# 212 passed, 0 failed, 0 not run (spec 0.9.0-draft.1.1)
+# 212 passed, 0 failed, 0 not run (spec 0.9.0-draft.1.1, the copy in this program)
 ```
 
 This runs the seven published vector suites against the Go library `sage/core`.

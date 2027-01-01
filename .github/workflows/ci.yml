@@ -252,7 +252,7 @@ jobs:
             ${{ runner.temp }}/registry-mapping-review.json
 
   spec:
-    name: Legacy spec vectors
+    name: Vectors of 0.9.0-draft.1.1
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -260,14 +260,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SAGE-X-project/sage-spec
-          ref: f4a4e7fbf71a665785984eef7609b2e8fabe833d
+          ref: ea081be40c84a7ec3896e822f0c6d04b0ff3a1a2
           path: .sage-spec
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.sum
+            adapters/go-draft1/go.sum
+      - name: Compare the copied vectors with the specification
+        run: |
+          for file in vectors/0.9.0-draft.1.1/*.json; do
+            cmp "${file}" ".sage-spec/v1/vectors/$(basename "${file}")"
+          done
+      # Fails when a vector fails and when one is not checked.
       - name: Run the vectors
-        run: go run ./cmd/sage-inspector vectors -dir .sage-spec/vectors
+        run: go run ./cmd/sage-inspector vectors -dir .sage-spec/v1/vectors
+      - name: Test the adapter of the library
+        working-directory: adapters/go-draft1
+        run: |
+          go mod tidy -diff
+          go vet .
+          go test -race .
 
   wire-http-source:
     name: Check pinned wire and HTTP source

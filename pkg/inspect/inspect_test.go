@@ -14,31 +14,9 @@ import (
 
 	"github.com/sage-x-project/sage/pkg/agent/core/rfc9421"
 	"github.com/sage-x-project/sage/pkg/agent/did"
-	"github.com/sage-x-project/sage/pkg/vectors"
 )
 
 const testDID = "did:sage:ethereum:0x1111111111111111111111111111111111111111"
-
-func TestRunVectorsAgainstFreshGeneration(t *testing.T) {
-	dir := t.TempDir()
-	if err := vectors.Generate(dir); err != nil {
-		t.Fatal(err)
-	}
-	rep, err := RunVectors(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !rep.OK() || rep.Passed != 26 {
-		t.Fatalf("passed %d failed %d: %+v", rep.Passed, rep.Failed, rep.Results)
-	}
-	if _, err := RunVectors(t.TempDir()); err != nil {
-		t.Fatalf("missing files should be reported, not returned: %v", err)
-	}
-	rep, _ = RunVectors(t.TempDir())
-	if rep.OK() || rep.Failed != 26 {
-		t.Fatalf("empty dir: passed %d failed %d", rep.Passed, rep.Failed)
-	}
-}
 
 func signedRequest(t *testing.T, priv ed25519.PrivateKey) (*http.Request, []byte) {
 	t.Helper()

@@ -1,6 +1,7 @@
-// sage-inspector checks SAGE implementations and messages against sage-spec.
+// sage-inspector checks the Go core and single messages against SAGE
+// 0.9.0-draft.1.1.
 //
-//	sage-inspector vectors -dir ../sage-spec/vectors [-json]
+//	sage-inspector vectors -dir ../sage-spec/v1/vectors [-json]
 //	sage-inspector request  -f request.http  [-key <hex public key>] [-ignore-age] [-json]
 //	sage-inspector response -f response.http -request request.http [-key <hex>] [-ignore-age] [-json]
 //	sage-inspector card     -f agent-card.json [-json]
@@ -12,10 +13,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/sage-x-project/sage-inspector/pkg/inspect"
 )
@@ -23,182 +28,148 @@ import (
 // Version is set at build time.
 var Version = "dev"
 
+// Exit codes, as those of sage-conformance.
+const (
+	exitOK         = 0
+	exitFailed     = 1 // a check failed
+	exitUsage      = 2 // the input or the command line is wrong
+	exitIncomplete = 3 // no check failed, but not everything was checked
+)
+
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	commands := map[string]func(*command) (int, error){
+		"vectors":  runVectors,
+		"request":  func(c *command) (int, error) { return runMessage(c, false) },
+		"response": func(c *command) (int, error) { return runMessage(c, true) },
+		"card":     runCard,
+		"version":  runVersion,
 	}
-	var err error
-	var ok bool
-	switch os.Args[1] {
-	case "vectors":
-		ok, err = runVectors(os.Args[2:])
-	case "request":
-		ok, err = runMessage(os.Args[2:], false)
-	case "response":
-		ok, err = runMessage(os.Args[2:], true)
-	case "card":
-		ok, err = runCard(os.Args[2:])
-	case "version":
-		fmt.Println("sage-inspector", Version)
-		return
-	default:
-		usage()
-		os.Exit(2)
+	if len(args) == 0 || commands[args[0]] == nil {
+		_, _ = fmt.Fprintln(stderr, "usage: sage-inspector <vectors|request|response|card|version> [flags]")
+		return exitUsage
 	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	code, err := commands[args[0]](&command{FlagSet: flags, args: args[1:], out: stdout})
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		return exitOK
+	case err != nil:
+		_, _ = fmt.Fprintln(stderr, "sage-inspector:", printable(err.Error()))
+		return exitUsage
+	}
+	return code
+}
+
+// command is one call of a subcommand.
+type command struct {
+	*flag.FlagSet
+	args []string
+	out  io.Writer
+}
+
+func (c *command) parse() error {
+	if err := c.Parse(c.args); err != nil {
+		return err
+	}
+	if c.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", c.Arg(0))
+	}
+	return nil
+}
+
+// report prints v as JSON, or its text.
+func (c *command) report(asJSON bool, v any, lines []string) error {
+	if asJSON {
+		enc := json.NewEncoder(c.out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(v)
+	}
+	for _, l := range lines {
+		if _, err := fmt.Fprintln(c.out, printable(l)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// printable escapes what a terminal could take for a command. Most of the text
+// comes from the message under inspection.
+func printable(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\t' || unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteString(strings.Trim(strconv.QuoteRuneToASCII(r), "'"))
+	}
+	return b.String()
+}
+
+func runVersion(c *command) (int, error) {
+	if err := c.parse(); err != nil {
+		return exitUsage, err
+	}
+	_, err := fmt.Fprintln(c.out, "sage-inspector", Version)
+	return exitOK, err
+}
+
+func runVectors(c *command) (int, error) {
+	dir := c.String("dir", "vectors/"+inspect.SpecVersion, "directory with the vector files, v1/vectors of sage-spec")
+	asJSON := c.Bool("json", false, "print the report as JSON")
+	if err := c.parse(); err != nil {
+		return exitUsage, err
+	}
+	r, err := inspect.RunVectors(*dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "sage-inspector:", err)
-		os.Exit(2)
+		return exitUsage, err
 	}
-	if !ok {
-		os.Exit(1)
+	if err := c.report(*asJSON, r, vectorLines(r)); err != nil {
+		return exitUsage, err
 	}
+	switch {
+	case r.OK():
+		return exitOK, nil
+	case r.Failed > 0:
+		return exitFailed, nil
+	}
+	return exitIncomplete, nil
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sage-inspector <vectors|request|response|card|version> [flags]")
+func vectorLines(r *inspect.VectorReport) []string {
+	var out []string
+	seen := 0
+	for _, v := range r.Results {
+		if v.Seen {
+			seen++
+		}
+		line := fmt.Sprintf("%-7s  %-9s  %-31s  %-13s", v.Status, v.Suite, v.Name, v.Mode)
+		if v.Oracle != "" {
+			line += fmt.Sprintf("  own check %-7s", v.Oracle)
+		}
+		if v.Code != "" {
+			line += fmt.Sprintf("  %s: %s", v.Code, v.Place)
+		}
+		if v.Error != "" {
+			line += "  ERROR " + strings.ReplaceAll(v.Error, "\n", "; ")
+		}
+		out = append(out, strings.TrimRight(line, " "))
+	}
+	out = append(out, countLine(r.Count)+" (spec "+r.SpecVersion+")")
+	for _, mode := range []string{inspect.ModeDeterministic, inspect.ModeVerify, inspect.ModeReject} {
+		out = append(out, fmt.Sprintf("  %-13s  %s", mode, countLine(r.Modes[mode])))
+	}
+	return append(out,
+		fmt.Sprintf("  the library was seen to refuse %d inputs at the named step; for the others its code is one of that step", seen),
+		fmt.Sprintf("own checks of the inspector: %d agree, %d differ, %d vectors have none",
+			r.Oracle[inspect.OracleAgrees], r.Oracle[inspect.OracleDiffers], r.Oracle[inspect.OracleNone]))
 }
 
-func runVectors(args []string) (bool, error) {
-	fs := flag.NewFlagSet("vectors", flag.ExitOnError)
-	dir := fs.String("dir", "vectors", "sage-spec vectors directory")
-	asJSON := fs.Bool("json", false, "print the report as JSON")
-	_ = fs.Parse(args)
-	report, err := inspect.RunVectors(*dir)
-	if err != nil {
-		return false, err
-	}
-	if *asJSON {
-		return report.OK(), printJSON(report)
-	}
-	for _, r := range report.Results {
-		line := fmt.Sprintf("%-5s %-8s %-28s %s", r.Status, r.Suite, r.Name, r.Mode)
-		if r.Error != "" {
-			line += "  " + firstLine(r.Error)
-		}
-		fmt.Println(line)
-	}
-	fmt.Printf("%d passed, %d failed (spec %s)\n", report.Passed, report.Failed, report.SpecVersion)
-	return report.OK(), nil
-}
-
-func runMessage(args []string, response bool) (bool, error) {
-	name := "request"
-	if response {
-		name = "response"
-	}
-	fs := flag.NewFlagSet(name, flag.ExitOnError)
-	file := fs.String("f", "", "raw HTTP message file")
-	reqFile := fs.String("request", "", "raw HTTP request the response answers (response only)")
-	keySpec := fs.String("key", "", "signer's public key (hex; 32 bytes Ed25519, 33/65 secp256k1, p256:<65 bytes>)")
-	label := fs.String("label", "", "signature label (default: first)")
-	ignoreAge := fs.Bool("ignore-age", false, "do not fail on old created timestamps")
-	asJSON := fs.Bool("json", false, "print the report as JSON")
-	_ = fs.Parse(args)
-	if *file == "" {
-		return false, fmt.Errorf("-f is required")
-	}
-	raw, err := os.ReadFile(*file) // #nosec G304 -- operator-supplied path
-	if err != nil {
-		return false, err
-	}
-	opts := inspect.MessageOptions{Label: *label, IgnoreAge: *ignoreAge}
-	if *keySpec != "" {
-		pub, err := inspect.ParsePublicKey(*keySpec)
-		if err != nil {
-			return false, fmt.Errorf("-key: %w", err)
-		}
-		opts.PublicKey = pub
-	}
-	var report *inspect.MessageReport
-	if response {
-		if *reqFile == "" {
-			return false, fmt.Errorf("-request is required for responses")
-		}
-		rawReq, err := os.ReadFile(*reqFile) // #nosec G304 -- operator-supplied path
-		if err != nil {
-			return false, err
-		}
-		req, err := inspect.ReadRequest(rawReq)
-		if err != nil {
-			return false, fmt.Errorf("parse request: %w", err)
-		}
-		resp, err := inspect.ReadResponse(raw, req)
-		if err != nil {
-			return false, fmt.Errorf("parse response: %w", err)
-		}
-		opts.Request = req
-		report = inspect.InspectResponse(resp, opts)
-	} else {
-		req, err := inspect.ReadRequest(raw)
-		if err != nil {
-			return false, fmt.Errorf("parse request: %w", err)
-		}
-		report = inspect.InspectRequest(req, opts)
-	}
-	if *asJSON {
-		return okChecks(report.Checks), printJSON(report)
-	}
-	fmt.Printf("%s  label=%s keyid=%s alg=%s\n", report.Kind, report.Label, report.KeyID, report.Algorithm)
-	if len(report.Components) > 0 {
-		fmt.Printf("covered: %s\n", strings.Join(report.Components, " "))
-	}
-	for _, c := range report.Checks {
-		fmt.Printf("  %-5s %-18s %s\n", c.Status, c.Name, c.Detail)
-	}
-	if report.SignatureBase != "" {
-		fmt.Println("signature base:")
-		for _, l := range strings.Split(report.SignatureBase, "\n") {
-			fmt.Println("  | " + l)
-		}
-	}
-	return okChecks(report.Checks), nil
-}
-
-func runCard(args []string) (bool, error) {
-	fs := flag.NewFlagSet("card", flag.ExitOnError)
-	file := fs.String("f", "", "agent card JSON file")
-	asJSON := fs.Bool("json", false, "print the report as JSON")
-	_ = fs.Parse(args)
-	if *file == "" {
-		return false, fmt.Errorf("-f is required")
-	}
-	raw, err := os.ReadFile(*file) // #nosec G304 -- operator-supplied path
-	if err != nil {
-		return false, err
-	}
-	report := inspect.InspectCard(raw)
-	if *asJSON {
-		return okChecks(report.Checks), printJSON(report)
-	}
-	fmt.Printf("card %s\n", report.DID)
-	for _, k := range report.Keys {
-		fmt.Println("  key", k)
-	}
-	for _, c := range report.Checks {
-		fmt.Printf("  %-5s %-10s %s\n", c.Status, c.Name, c.Detail)
-	}
-	return okChecks(report.Checks), nil
-}
-
-func okChecks(checks []inspect.Check) bool {
-	for _, c := range checks {
-		if c.Status == "fail" {
-			return false
-		}
-	}
-	return true
-}
-
-func printJSON(v any) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
-}
-
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
+func countLine(c inspect.Count) string {
+	return fmt.Sprintf("%d passed, %d failed, %d not run", c.Passed, c.Failed, c.NotRun)
 }

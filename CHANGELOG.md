@@ -5,8 +5,8 @@
 ### Changed (breaking)
 
 - `vectors` runs the seven suites of SAGE 0.9.0-draft.1.1 against
-  `github.com/sage-x-project/sage/core`, and reports all 212 vectors as passed,
-  failed or not run. Reject vectors must be refused at the step that they name.
+  `github.com/sage-x-project/sage/core` `v0.9.0-draft.1.1`, and reports all 212
+  vectors as passed, failed or not run. Reject vectors must be refused at the step that they name.
   Vectors of an older version end the command with exit code 2.
 - Without `-dir` the command runs the copy of the published files that is part of
   the program.

@@ -65,7 +65,7 @@ func libraryMessage(m oracle.Message, label string, key *signerKey, now time.Tim
 	}
 	base, err := libraryBase(p, m)
 	if err != nil {
-		return libraryResult{Place: checkPlace(err), Err: err}
+		return libraryResult{Place: checkPlace(err, oracle.PlaceOf(m.CheckAnswered())), Err: err}
 	}
 	out.Base = base.Bytes()
 	if _, err := httpsig.CheckSigner(p, m.Header, httpsig.Expect{}); err != nil {
@@ -141,9 +141,15 @@ func parsePlace(err error) oracle.Place {
 }
 
 // checkPlace does the same for the signature base, which the library builds only
-// after the checks of step 2.
-func checkPlace(err error) oracle.Place {
-	switch reasonOf(err) {
+// after the checks of step 2. For a response these include its request. The
+// library reports a code only, so the step is asked, at which the inspector
+// refuses the request, when the code is one of that step.
+func checkPlace(err error, asked oracle.Place) oracle.Place {
+	reason := reasonOf(err)
+	if _, fits := codeFits(string(asked), reason); fits {
+		return asked
+	}
+	switch reason {
 	case "parameters", "algorithm":
 		return oracle.MessageParams
 	}

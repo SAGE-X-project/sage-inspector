@@ -179,6 +179,11 @@ func (r *MessageReport) ownSteps(m oracle.Message, s *oracle.Signature, key *sig
 		oracle.MessageVerify: "the signature is one of the given key over the signature base",
 	}
 	for _, step := range m.Check(s, own, at) {
+		// The library looks at the request of a response before the coverage.
+		// The report has it in the checks named request-.
+		if step.Place == oracle.MessageCover && refused == "" {
+			refused = oracle.PlaceOf(m.CheckAnswered())
+		}
 		if step.Err != nil && refused == "" {
 			refused = step.Place
 		}

@@ -1,9 +1,9 @@
 package inspect
 
 import (
-	"bytes"
-	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,10 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sage-x-project/sage/core/crypto"
-	"github.com/sage-x-project/sage/core/did"
-	"github.com/sage-x-project/sage/core/httpsig"
-	"github.com/sage-x-project/sage/core/secret"
+	"github.com/sage-x-project/sage-inspector/internal/oracle"
 )
 
 const (
@@ -28,7 +25,7 @@ const (
 // only a check with the key of its signer can see.
 func askedRequest(over, params, more string) string {
 	return fmt.Sprintf("POST /pay HTTP/1.1\r\nHost: b.example\r\nContent-Digest: %s\r\nSignature-Input: sig1=(%s)%s\r\nSignature: sig1=:AAAA:\r\n%sContent-Length: %d\r\n\r\n%s",
-		httpsig.ContentDigest([]byte(askedBody)), over, params, more, len(askedBody), askedBody)
+		oracle.ContentDigest([]byte(askedBody)), over, params, more, len(askedBody), askedBody)
 }
 
 // answered returns what is said about a good response to raw, made age seconds
@@ -36,31 +33,31 @@ func askedRequest(over, params, more string) string {
 func answered(t *testing.T, raw string, age int64, label string) *MessageReport {
 	t.Helper()
 	req := mustRequest(t, []byte(raw))
-	m, err := requestMessage(req)
+	const keyLabel, body = "sage-spec/vectors/ed25519/agent-a", "[]"
+	m := oracle.Message{Status: 200, Body: []byte(body), Header: http.Header{
+		"Content-Digest": {oracle.ContentDigest([]byte(body))},
+		"Signature-Input": {fmt.Sprintf(`sig1=("@status" "@method";req "@target-uri";req "@authority";req "content-digest";req "signature";req "content-digest");keyid="did:sage:ethereum:0x22#key-1";created=%d`,
+			askedAt+age)},
+		"Signature": {"sig1=:AAAA:"},
+	}}
+	asked, err := requestMessage(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const keyLabel = "sage-spec/vectors/ed25519/agent-a"
+	m.Request = &asked
+	sig, err := oracle.ReadSignature(m.Header, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := m.Base(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The library makes no response to a request that it refuses.
 	seed := sha256.Sum256([]byte(keyLabel))
-	key, err := crypto.NewEd25519Signer(secret.From(seed[:]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ref, err := did.ParseKeyRef("did:sage:ethereum:0x22#key-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := httpsig.NewSigner(ref, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp := httpsig.Response{Status: 200, Header: http.Header{}, Body: []byte("[]")}
-	fields, err := signer.SignResponse(context.Background(), resp, libraryRequest(m), httpsig.Params{Created: askedAt + age})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fields.Apply(resp.Header)
-	return InspectResponse(&http.Response{StatusCode: 200, Header: resp.Header, Body: io.NopCloser(bytes.NewReader(resp.Body))},
+	value := ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), []byte(base))
+	m.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(value)+":")
+	return InspectResponse(&http.Response{StatusCode: m.Status, Header: m.Header, Body: io.NopCloser(strings.NewReader(body))},
 		MessageOptions{PublicKey: labelKey(t, keyLabel), Request: req, RequestLabel: label, Now: at(askedAt + age)})
 }
 
@@ -73,26 +70,37 @@ func detail(o Outcome, name string) string {
 }
 
 // TestRequestOfResponse: a response counts as verified only when its request
-// passes every step that needs no key.
+// passes every step that needs no key. The library refuses the response for some
+// of them as well, and never in another way than the inspector.
 func TestRequestOfResponse(t *testing.T) {
 	good := askedRequest(askedOver, askedBy, "")
 	twice := strings.Replace(strings.Replace(good, "Signature-Input: ", "Signature-Input: proxy=();created=1, ", 1), "Signature: ", "Signature: proxy=:AAAA:, ", 1)
-	for _, tc := range []struct{ name, raw, label, fails string }{
-		{"good", good, "", ""},
-		{"another body", strings.Replace(good, `"amount":1`, `"amount":9`, 1), "", "request-content-digest"},
-		{"no signature", strings.Replace(good, "sig1=:AAAA:", "nothing at all", 1), "", "request-signature-input"},
-		{"no nonce", askedRequest(askedOver, strings.Split(askedBy, ";nonce")[0], ""), "", "request-parameters"},
-		{"no @authority", askedRequest(strings.Replace(askedOver, ` "@authority"`, "", 1), askedBy, ""), "", "request-coverage"},
-		{"another agent", askedRequest(askedOver, askedBy, "X-SAGE-DID: did:sage:ethereum:0x33\r\n"), "", "request-keyid"},
-		{"expires before created", askedRequest(askedOver, askedBy+";expires=999999", ""), "", "request-timing"},
-		{"two signatures", twice, "", "request-signature-input"},
-		{"the other signature", twice, "proxy", "request-parameters"},
-		{"two signatures and a label", twice, "sig1", ""},
+	for _, tc := range []struct{ name, raw, label, fails, library string }{
+		{"good", good, "", "", CheckPass},
+		{"another body", strings.Replace(good, `"amount":1`, `"amount":9`, 1), "", "request-content-digest", CheckFail},
+		{"no signature", strings.Replace(good, "sig1=:AAAA:", "nothing at all", 1), "", "request-signature-input", CheckFail},
+		{"two lines", askedRequest(askedOver, askedBy, "Signature: sig1=:AAAA:\r\n"), "", "request-signature-input", CheckFail},
+		{"no Signature-Input", strings.Replace(good, "Signature-Input", "Signature-Output", 1), "", "request-signature-input", CheckFail},
+		{"an empty Signature-Input", strings.Replace(good, "Signature-Input: sig1", "Signature-Input: \r\nX-Other: sig1", 1), "", "request-signature-input", CheckPass},
+		{"an empty Signature", strings.Replace(good, "sig1=:AAAA:", "", 1), "", "request-signature-input", CheckPass},
+		{"a digest that cannot be read", strings.Replace(good, "sha-256=:", "sha-256=:!", 1), "", "request-content-digest", CheckFail},
+		{"another digest", strings.Replace(good, "sha-256=:", "sha-512=:", 1), "", "request-content-digest", CheckFail},
+		{"large headers", askedRequest(askedOver, askedBy, "X-Large: "+strings.Repeat("a", 64<<10)+"\r\n"), "", "request-signature-input", CheckFail},
+		{"no nonce", askedRequest(askedOver, strings.Split(askedBy, ";nonce")[0], ""), "", "request-parameters", CheckPass},
+		{"no @authority", askedRequest(strings.Replace(askedOver, ` "@authority"`, "", 1), askedBy, ""), "", "request-coverage", CheckPass},
+		{"another agent", askedRequest(askedOver, askedBy, "X-SAGE-DID: did:sage:ethereum:0x33\r\n"), "", "request-keyid", CheckPass},
+		{"expires before created", askedRequest(askedOver, askedBy+";expires=999999", ""), "", "request-timing", CheckPass},
+		{"two signatures", twice, "", "request-signature-input", CheckPass},
+		{"the other signature", twice, "proxy", "request-parameters", CheckPass},
+		{"two signatures and a label", twice, "sig1", "", CheckPass},
 	} {
 		for _, age := range []int64{0, 10000} {
 			r := answered(t, tc.raw, age, tc.label)
 			if status(r.Outcome, "signature") != CheckPass {
 				t.Fatalf("%s: the response itself is not good: %+v", tc.name, r.Checks)
+			}
+			if status(r.Outcome, "agreement") != CheckPass || status(r.Outcome, "library") != tc.library {
+				t.Errorf("%s: the library: %+v", tc.name, r.Checks)
 			}
 			if tc.fails != "" {
 				if r.Result != ResultRefused || r.Verified || status(r.Outcome, tc.fails) != CheckFail {

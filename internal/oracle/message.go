@@ -40,6 +40,33 @@ func (m Message) Check(s *Signature, key *Key, now time.Time) []Step {
 	return append(steps, Step{"content-digest", MessageDigest, m.checkDigest()})
 }
 
+// CheckAnswered applies the rules of 03 §1 to §3 that the request of a response
+// keeps whichever of its signatures counts: its fields are there and can be read,
+// and its body is the one of its Content-Digest. Whether it has a signature with a
+// label is a check of the request itself. It returns nil for a request.
+func (m Message) CheckAnswered() error {
+	if m.Request == nil {
+		return nil
+	}
+	h := m.Request.Header
+	// The response has to cover both, so it is the coverage that fails.
+	if len(h.Values("Signature")) == 0 || len(m.Request.Body) > 0 && len(h.Values("Content-Digest")) == 0 {
+		return refuse(MessageCover, "the request has no Signature, or a body and no Content-Digest")
+	}
+	if err := checkFields(h); err != nil {
+		return err
+	}
+	if len(h.Values("Signature-Input")) == 0 {
+		return refuse(MessageParse, "the request has no Signature-Input")
+	}
+	for _, name := range []string{"Signature-Input", "Signature"} {
+		if _, err := dictionary(h, name); err != nil {
+			return at(MessageParse, name+" of the request", err)
+		}
+	}
+	return m.Request.checkDigest()
+}
+
 func (m Message) checkParams(s *Signature) error {
 	for _, p := range s.params {
 		var ok bool

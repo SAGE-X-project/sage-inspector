@@ -2,11 +2,11 @@ module sage-inspector-go-draft1-adapter
 
 go 1.26.0
 
-require github.com/sage-x-project/sage/core v0.0.0-20270101003956-3a65bad378c6
+require github.com/sage-x-project/sage/core v0.9.0-draft.1.1
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )

@@ -113,9 +113,8 @@ func TestSuites(t *testing.T) {
 	}
 }
 
-// TestContentDigest runs the ten digest cases. The version of sage/core in
-// go.mod decides one of them, digest-unpadded, in another way than the suite;
-// the pin follows the next version.
+// TestContentDigest runs the ten digest cases, in which the two versions have
+// the same rules.
 func TestContentDigest(t *testing.T) {
 	n := 0
 	for _, c := range readSuite(t, "http-signatures") {
@@ -128,8 +127,7 @@ func TestContentDigest(t *testing.T) {
 			t.Errorf("%s: %v", c.ID, err)
 			continue
 		}
-		same := r.Verdict == c.Expected.Verdict && maps.Equal(r.Output, c.Expected.Output)
-		if same == (c.ID == "digest-unpadded") {
+		if r.Verdict != c.Expected.Verdict || !maps.Equal(r.Output, c.Expected.Output) {
 			t.Errorf("%s: %+v, the suite says %+v", c.ID, r, c.Expected)
 		}
 	}

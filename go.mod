@@ -6,7 +6,7 @@ toolchain go1.26.8
 
 require (
 	github.com/ethereum/go-ethereum v1.17.10
-	github.com/sage-x-project/sage/core v0.0.0-20270101003956-3a65bad378c6
+	github.com/sage-x-project/sage/core v0.9.0-draft.1.1
 )
 
 require (
@@ -14,6 +14,6 @@ require (
 	github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime v0.0.0-20251001021608-1fe7b43fc4d6 // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 // indirect
 	github.com/holiman/uint256 v1.3.2 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )
